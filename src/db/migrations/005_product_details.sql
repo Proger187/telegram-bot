@@ -1,0 +1,3 @@
+ALTER TABLE products ADD COLUMN taste TEXT;
+ALTER TABLE products ADD COLUMN color TEXT;
+ALTER TABLE products ADD COLUMN expiry_days INTEGER;

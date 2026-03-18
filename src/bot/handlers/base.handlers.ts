@@ -9,7 +9,7 @@ import {
   handleMenuCallback,
 } from './commands';
 import { handleShopAction, isShopActionCallback } from './shop.actions';
-import { handleMyOrdersCallback, isMyOrdersCallback } from './myorders';
+import { handleMyOrdersCallback, isMyOrdersCallback, handleRepeatLastOrder } from './myorders';
 import { isRoleCallback, handleRoleCallback } from './role.handler';
 import {
   isRegistrationCallback,
@@ -24,7 +24,7 @@ import {
   handleMyProfile,
 } from './profile.handler';
 import { isCartCallback, handleCartCallback } from './cart.handler';
-import { isCheckoutCallback, isCheckoutTextActive, handleCheckoutText, handleCheckoutCallback } from './checkout.callbacks';
+import { isCheckoutCallback, handleCheckoutCallback } from './checkout.callbacks';
 import { isFavoriteCallback, handleFavoriteCallback, handleFavorites } from './favorites.handler';
 import {
   isAdminCallback,
@@ -97,23 +97,23 @@ export function registerBaseHandlers(
       await safeHandle(ctx, 'myorders', () => handleMyOrders(ctx, db));
       return;
     }
+    if (text === '🔁 Повторить последний заказ') {
+      await safeHandle(ctx, 'repeat_last', () => handleRepeatLastOrder(ctx, db));
+      return;
+    }
     if (text === '👤 Мои данные') {
       await safeHandle(ctx, 'profile', () => handleMyProfile(ctx, db));
       return;
     }
     if (text === '❓ Поддержка') {
-      const contact = config.SUPPORT_CONTACT ?? '@support';
+      const contacts = [config.SUPPORT_CONTACT, config.SUPPORT_CONTACT_2]
+        .filter(Boolean)
+        .join('\n');
       await ctx.reply(
-        `🤝 <b>Поддержка</b>
-
-Если у вас есть вопросы или проблемы, обратитесь к нашей команде:
-${contact}`,
+        `🆘 <b>Поддержка</b>\n\nПо всем вопросам обращайтесь:\n${contacts || '@support'}`,
         { parse_mode: 'HTML' },
       );
       return;
-    }
-    if (isCheckoutTextActive(ctx.from.id)) {
-      if (await handleCheckoutText(ctx, ctx.from.id, text, db)) return;
     }
     if (isAddAddrActive(ctx.from.id)) {
       if (await handleProfileText(ctx, ctx.from.id, text, db)) return;

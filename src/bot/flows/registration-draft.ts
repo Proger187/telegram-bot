@@ -7,11 +7,9 @@ export type RegistrationStep =
   | 'reg_phone_primary'
   | 'reg_phone_secondary'
   | 'reg_store_name'
-  | 'reg_legal_name'
   | 'reg_store_type'
   | 'reg_city'
   | 'reg_address_1'
-  | 'reg_payment_type'
   | 'reg_delivery_time'
   | 'reg_delivery_comment'
   | 'reg_done';

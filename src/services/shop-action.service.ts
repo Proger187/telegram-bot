@@ -36,7 +36,7 @@ type OrderItemV2Row = {
 
 export const STATUS_LABELS: Record<string, string> = {
   new: 'Новый',
-  transmitted: 'Передан дистрибьютору',
+  transmitted: 'В обработке',
   accepted: 'Принят',
   rejected: 'Отклонён',
   in_delivery: 'В доставке',

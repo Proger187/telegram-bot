@@ -7,6 +7,7 @@ import { isRegistered } from '../utils/auth';
 import { startRegistrationFlow } from '../flows/registration.flow';
 import { getShopMainKeyboard } from '../keyboards/shop-main';
 import { FavoritesRepository } from '../../db/repositories/favorites.repository';
+import { StoreProfilesRepository } from '../../db/repositories/store-profiles.repository';
 
 export { handleMyOrders };
 
@@ -49,9 +50,15 @@ export async function handleStart(ctx: Context, db: Database.Database): Promise<
     const hasFav = userRow
       ? new FavoritesRepository(db).count(userRow.id) > 0
       : false;
+    const profile2 = userRow
+      ? new StoreProfilesRepository(db).findByUserId(userRow.id)
+      : null;
+    const hasOrders = profile2
+      ? ((db.prepare('SELECT COUNT(*) as cnt FROM orders WHERE store_profile_id = ? LIMIT 1').get(profile2.id) as { cnt: number }).cnt > 0)
+      : false;
     await ctx.reply(
       `👋 С возвращением, ${name}! Используйте меню для оформления заказа.`,
-      { reply_markup: getShopMainKeyboard(hasFav) },
+      { reply_markup: getShopMainKeyboard(hasFav, hasOrders) },
     );
     return;
   }

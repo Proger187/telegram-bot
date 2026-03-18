@@ -57,13 +57,20 @@ export function formatProductCard(
   if (product.pack_size)       lines.push(`\uD83D\uDCE6 \u0412 \u0443\u043f\u0430\u043a\u043e\u0432\u043a\u0435: ${product.pack_size} \u0448\u0442.`);
   if (product.country_of_origin) lines.push(`\uD83C\uDF0D \u0421\u0442\u0440\u0430\u043d\u0430: ${product.country_of_origin}`);
   lines.push('');
-  lines.push(`\uD83D\uDCB0 \u0426\u0435\u043d\u0430 \u0437\u0430 \u0435\u0434\u0438\u043d\u0438\u0446\u0443: <b>${product.unit_price.toFixed(2)} \u0441\u043e\u043c</b>`);
-  if (product.box_price) lines.push(`\uD83D\uDCE6 \u0426\u0435\u043d\u0430 \u0437\u0430 \u044f\u0449\u0438\u043a: <b>${product.box_price.toFixed(2)} \u0441\u043e\u043c</b>`);
-  lines.push(`\uD83D\uDCCA \u041C\u0438\u043D. \u0437\u0430\u043a\u0430\u0437: ${product.min_order_qty} \u0448\u0442.`);
+  if (product.pack_size && product.pack_size > 1) {
+    const packTotal = product.unit_price * product.pack_size;
+    lines.push(`\uD83D\uDCB0 \u0426\u0435\u043d\u0430: <b>${product.unit_price.toFixed(2)} \u0441\u043e\u043c/\u0448\u0442</b> \u00B7 \u043f\u0430\u0447\u043a\u0430 <b>${product.pack_size} \u0448\u0442.</b> = <b>${packTotal.toFixed(2)} \u0441\u043e\u043c</b>`);
+    lines.push(`\uD83D\uDCCA \u041C\u0438\u043D. \u0437\u0430\u043a\u0430\u0437: 1 \u043f\u0430\u0447\u043a\u0430 (<b>${product.pack_size} \u0448\u0442.</b>)`);
+  } else {
+    lines.push(`\uD83D\uDCB0 \u0426\u0435\u043d\u0430: <b>${product.unit_price.toFixed(2)} \u0441\u043e\u043c/\u0448\u0442</b>`);
+    lines.push(`\uD83D\uDCCA \u041C\u0438\u043D. \u0437\u0430\u043a\u0430\u0437: <b>${product.min_order_qty} \u0448\u0442.</b>`);
+  }
   lines.push(stockLabel(product.stock_status));
-  if (product.sku)         lines.push(`\n\uD83D\uDD16 SKU: ${product.sku}`);
   if (product.barcode)     lines.push(`\uD83D\uDCDD \u0428\u0442\u0440\u0438\u0445\u043a\u043e\u0434: ${product.barcode}`);
   if (product.description) lines.push(`\nℹ ${product.description}`);
+  if (product.taste)        lines.push(`👅 Вкус: ${product.taste}`);
+  if (product.color)        lines.push(`🎨 Цвет: ${product.color}`);
+  if (product.expiry_days)  lines.push(`📅 Срок годности: ${product.expiry_days} дн.`);
   return lines.join('\n');
 }
 

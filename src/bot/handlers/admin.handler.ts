@@ -2,6 +2,7 @@ import { Context, Telegraf } from 'telegraf';
 import Database from 'better-sqlite3';
 import { isAdmin } from '../middlewares/admin.guard';
 import { DistributorsRepository, DistributorEntity } from '../../db/repositories/distributors.repository';
+import { buildDistributorExcel } from '../../services/excel-export.service';
 
 // ---------------------------------------------------------------------------
 // Callback prefix
@@ -52,6 +53,7 @@ const adminMenuKeyboard = {
       { text: '👥 Клиенты', callback_data: 'admin:clients' },
     ],
     [{ text: '💰 Биллинг', callback_data: 'admin:billing' }],
+    [{ text: '📊 Экспорт по дистрибьюторам', callback_data: 'admin:export' }],
   ],
 };
 
@@ -123,7 +125,7 @@ type OrderRow = {
 
 const STATUS_LABELS: Record<string, string> = {
   new: 'Новый',
-  transmitted: 'Передан',
+  transmitted: 'В обработке',
   accepted: 'Принят',
   rejected: 'Отклонён',
   in_delivery: 'В доставке',
@@ -544,6 +546,68 @@ export async function handleAdminCallback(
   if (data.startsWith('admin:dist:edit:')) {
     await ctx.answerCbQuery();
     await ctx.reply('✏️ Редактирование дистрибьютора — раздел в разработке.');
+    return;
+  }
+
+  if (data === 'admin:export') {
+    await ctx.answerCbQuery();
+    const dists = db
+      .prepare('SELECT id, name FROM distributors WHERE is_active = 1 ORDER BY name')
+      .all() as { id: number; name: string }[];
+    if (dists.length === 0) {
+      await ctx.reply('Нет активных дистрибьюторов.');
+      return;
+    }
+    await ctx.reply('📊 <b>Экспорт</b>\n\nВыберите дистрибьютора:', {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: dists.map((d) => [
+          { text: d.name, callback_data: `admin:export:dist:${d.id}` },
+        ]),
+      },
+    });
+    return;
+  }
+
+  if (data.startsWith('admin:export:dist:')) {
+    await ctx.answerCbQuery();
+    const distId = parseInt(data.slice('admin:export:dist:'.length), 10);
+    if (isNaN(distId)) return;
+    // Build last 3 months
+    const now = new Date();
+    const months: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      months.push(`${d.getFullYear()}-${mm}`);
+    }
+    await ctx.reply('📅 Выберите месяц:', {
+      reply_markup: {
+        inline_keyboard: months.map((m) => [
+          { text: m, callback_data: `admin:export:month:${distId}:${m}` },
+        ]),
+      },
+    });
+    return;
+  }
+
+  if (data.startsWith('admin:export:month:')) {
+    await ctx.answerCbQuery();
+    const parts = data.slice('admin:export:month:'.length).split(':');
+    if (parts.length < 2) return;
+    const distId = parseInt(parts[0], 10);
+    const month = parts[1];
+    if (isNaN(distId) || !/^\d{4}-\d{2}$/.test(month)) return;
+    try {
+      const buffer = await buildDistributorExcel(db, distId, month);
+      await ctx.replyWithDocument({
+        source: buffer,
+        filename: `orders_dist${distId}_${month}.xlsx`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Неизвестная ошибка';
+      await ctx.reply(`❌ Ошибка при генерации файла: ${msg}`);
+    }
     return;
   }
 }

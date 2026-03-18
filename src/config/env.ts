@@ -5,6 +5,8 @@ export type AppConfig = {
   DB_PATH: string;
   ADMIN_TG_ID: string | undefined;
   SUPPORT_CONTACT: string | undefined;
+  SUPPORT_CONTACT_2: string | undefined;
+  HOTLINE_CONTACT: string | undefined;
 };
 
 function requireEnv(name: string, fallback?: string): string {
@@ -25,4 +27,6 @@ export const config: AppConfig = {
   DB_PATH: requireEnv('DB_PATH', './data/bot.sqlite'),
   ADMIN_TG_ID: process.env['ADMIN_TG_ID'],
   SUPPORT_CONTACT: process.env['SUPPORT_CONTACT'],
+  SUPPORT_CONTACT_2: process.env['SUPPORT_CONTACT_2'],
+  HOTLINE_CONTACT: process.env['HOTLINE_CONTACT'],
 };

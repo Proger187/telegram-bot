@@ -202,37 +202,3 @@ export async function notifyAdmin(
     logAttempt(db, order.orderId, 'admin', adminTgId, 'failed');
   }
 }
-
-// ---------------------------------------------------------------------------
-// 3. Notify buyer with order confirmation
-// ---------------------------------------------------------------------------
-export async function notifyBuyer(
-  bot: Telegraf<Context>,
-  order: OrderV2Notification,
-  distributor: DistributorEntity,
-  buyerTgId: string | number,
-): Promise<void> {
-  const text = [
-    `\u2705 <b>\u0412\u0430\u0448 \u0437\u0430\u043a\u0430\u0437 \u043e\u0444\u043e\u0440\u043c\u043b\u0435\u043d!</b>`,
-    '',
-    `\ud83e\uddfe \u041d\u043e\u043c\u0435\u0440 \u0437\u0430\u043a\u0430\u0437\u0430: <b>#${escapeHtml(order.orderNumber)}</b>`,
-    `\ud83c\udfe2 \u0414\u0438\u0441\u0442\u0440\u0438\u0431\u044c\u044e\u0442\u043e\u0440: <b>${escapeHtml(distributor.name)}</b>`,
-    `\ud83d\udcb0 \u0421\u0443\u043c\u043c\u0430: <b>${order.totalAmount.toFixed(2)} \u0441\u043e\u043c</b>`,
-    '',
-    `\ud83d\udce6 \u041e\u0436\u0438\u0434\u0430\u0435\u043c\u044b\u0435 \u0441\u0440\u043e\u043a\u0438 \u0434\u043e\u0441\u0442\u0430\u0432\u043a\u0438: 1\u20133 \u0440\u0430\u0431\u043e\u0447\u0438\u0445 \u0434\u043d\u044f.`,
-    `\u041c\u044b \u0443\u0432\u0435\u0434\u043e\u043c\u0438\u043c \u0432\u0430\u0441 \u043e\u0431 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0438 \u0441\u0442\u0430\u0442\u0443\u0441\u0430 \u0437\u0430\u043a\u0430\u0437\u0430.`,
-  ].join('\n');
-
-  try {
-    await bot.telegram.sendMessage(String(buyerTgId), text, {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '\ud83d\udccb \u041c\u043e\u0438 \u0437\u0430\u043a\u0430\u0437\u044b', callback_data: 'menu:myorders' }],
-        ],
-      },
-    });
-  } catch (err) {
-    log.error(`Failed to notify buyer ${buyerTgId}:`, err);
-  }
-}

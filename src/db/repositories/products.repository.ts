@@ -23,6 +23,9 @@ export type ProductEntity = {
   is_active: number;
   created_at: string;
   updated_at: string;
+  taste: string | null;
+  color: string | null;
+  expiry_days: number | null;
 };
 
 const COLS = [
@@ -30,7 +33,7 @@ const COLS = [
   'name', 'sku', 'barcode', 'description', 'volume', 'weight',
   'alcohol_content', 'pack_size', 'unit_price', 'box_price',
   'min_order_qty', 'stock_status', 'country_of_origin', 'image_url',
-  'is_active', 'created_at', 'updated_at',
+  'is_active', 'created_at', 'updated_at', 'taste', 'color', 'expiry_days',
 ].join(', ');
 
 export class ProductsRepository {

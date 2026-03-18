@@ -29,21 +29,33 @@ const storeTypeKeyboard = {
   ],
 };
 
-const paymentTypeKeyboard = {
-  inline_keyboard: [
-    [{ text: '💵 Наличные', callback_data: 'reg:payment_type:cash' }],
-    [{ text: '💳 Безналичный', callback_data: 'reg:payment_type:bank_transfer' }],
-    [{ text: '📲 Элсом / Мбанк', callback_data: 'reg:payment_type:elsom' }],
-    [{ text: '🔀 Любой', callback_data: 'reg:payment_type:any' }],
-  ],
+const DELIVERY_TIME_VALUES: Record<string, string> = {
+  morning: 'Утро (8:00–12:00)',
+  afternoon: 'День (12:00–17:00)',
+  evening: 'Вечер (17:00–21:00)',
+  anytime: 'Любое время',
+  weekday_morning: 'Пн–Пт, утро (8:00–12:00)',
+  weekday_afternoon: 'Пн–Пт, день (12:00–17:00)',
+  weekday_evening: 'Пн–Пт, вечер (17:00–21:00)',
 };
 
 const deliveryTimeKeyboard = {
   inline_keyboard: [
-    [{ text: '🌅 Утро (8:00–12:00)', callback_data: 'reg:delivery_time:morning' }],
-    [{ text: '☀️ День (12:00–17:00)', callback_data: 'reg:delivery_time:afternoon' }],
-    [{ text: '🌇 Вечер (17:00–21:00)', callback_data: 'reg:delivery_time:evening' }],
-    [{ text: '🕐 Любое время', callback_data: 'reg:delivery_time:anytime' }],
+    [
+      { text: '🌅 Утро (8–12)', callback_data: 'reg:dt:morning' },
+      { text: '☀️ День (12–17)', callback_data: 'reg:dt:afternoon' },
+    ],
+    [
+      { text: '🌆 Вечер (17–21)', callback_data: 'reg:dt:evening' },
+      { text: '🕐 Любое время', callback_data: 'reg:dt:anytime' },
+    ],
+    [
+      { text: '📅 Пн–Пт утро', callback_data: 'reg:dt:weekday_morning' },
+      { text: '📅 Пн–Пт день', callback_data: 'reg:dt:weekday_afternoon' },
+    ],
+    [
+      { text: '📅 Пн–Пт вечер', callback_data: 'reg:dt:weekday_evening' },
+    ],
   ],
 };
 
@@ -54,52 +66,40 @@ const deliveryTimeKeyboard = {
 async function askStep(ctx: Context, step: RegistrationStep): Promise<void> {
   switch (step) {
     case 'reg_full_name':
-      await ctx.reply('📝 <b>Анкета магазина</b>\n\nШаг 1 из 11\n\n👤 Введите ваше <b>ФИО</b> (контактное лицо):', { parse_mode: 'HTML' });
+      await ctx.reply('📝 <b>Анкета магазина</b>\n\nШаг 1 из 9\n\n👤 Введите ваше <b>ФИО</b> (контактное лицо):', { parse_mode: 'HTML' });
       break;
     case 'reg_phone_primary':
-      await ctx.reply('📞 Шаг 2 из 11\n\nВведите <b>основной номер телефона</b> (формат: +996XXXXXXXXX):', { parse_mode: 'HTML' });
+      await ctx.reply('📞 Шаг 2 из 9\n\nВведите <b>основной номер телефона</b> (формат: +996XXXXXXXXX):', { parse_mode: 'HTML' });
       break;
     case 'reg_phone_secondary':
-      await ctx.reply('📞 Шаг 3 из 11\n\nВведите <b>дополнительный номер телефона</b> (необязательно):', {
+      await ctx.reply('📞 Шаг 3 из 9\n\nВведите <b>дополнительный номер телефона</b> (необязательно):', {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [SKIP_BTN] },
       });
       break;
     case 'reg_store_name':
-      await ctx.reply('🏪 Шаг 4 из 11\n\nВведите <b>название магазина</b> (как оно известно покупателям):', { parse_mode: 'HTML' });
-      break;
-    case 'reg_legal_name':
-      await ctx.reply('📄 Шаг 5 из 11\n\nВведите <b>юридическое название</b> организации (необязательно):', {
-        parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [SKIP_BTN] },
-      });
+      await ctx.reply('🏪 Шаг 4 из 9\n\nВведите <b>название магазина</b> (как оно известно покупателям):', { parse_mode: 'HTML' });
       break;
     case 'reg_store_type':
-      await ctx.reply('🏬 Шаг 6 из 11\n\nВыберите <b>тип торговой точки</b>:', {
+      await ctx.reply('🏬 Шаг 5 из 9\n\nВыберите <b>тип торговой точки</b>:', {
         parse_mode: 'HTML',
         reply_markup: storeTypeKeyboard,
       });
       break;
     case 'reg_city':
-      await ctx.reply('🏙 Шаг 7 из 11\n\nВведите <b>город или населённый пункт</b>:', { parse_mode: 'HTML' });
+      await ctx.reply('🏙 Шаг 6 из 9\n\nВведите <b>город или населённый пункт</b>:', { parse_mode: 'HTML' });
       break;
     case 'reg_address_1':
-      await ctx.reply('📍 Шаг 8 из 11\n\nВведите <b>адрес доставки</b> (улица, дом, ориентир):', { parse_mode: 'HTML' });
-      break;
-    case 'reg_payment_type':
-      await ctx.reply('💳 Шаг 9 из 11\n\nВыберите <b>удобный способ оплаты</b>:', {
-        parse_mode: 'HTML',
-        reply_markup: paymentTypeKeyboard,
-      });
+      await ctx.reply('📍 Шаг 7 из 9\n\nВведите <b>адрес доставки</b> (улица, дом, ориентир):', { parse_mode: 'HTML' });
       break;
     case 'reg_delivery_time':
-      await ctx.reply('⏰ Шаг 10 из 11\n\nВыберите <b>удобное время доставки</b>:', {
+      await ctx.reply('⏰ Шаг 8 из 9\n\nВыберите <b>удобное время доставки</b>:', {
         parse_mode: 'HTML',
         reply_markup: deliveryTimeKeyboard,
       });
       break;
     case 'reg_delivery_comment':
-      await ctx.reply('💬 Шаг 11 из 11\n\nДобавьте <b>комментарий к доставке</b> — например, код домофона, этаж, особые инструкции (необязательно):', {
+      await ctx.reply('💬 Шаг 9 из 9\n\nДобавьте <b>комментарий к доставке</b> — например, код домофона, этаж, особые инструкции (необязательно):', {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [SKIP_BTN] },
       });
@@ -118,11 +118,9 @@ const STEP_ORDER: RegistrationStep[] = [
   'reg_phone_primary',
   'reg_phone_secondary',
   'reg_store_name',
-  'reg_legal_name',
   'reg_store_type',
   'reg_city',
   'reg_address_1',
-  'reg_payment_type',
   'reg_delivery_time',
   'reg_delivery_comment',
   'reg_done',
@@ -293,13 +291,9 @@ export async function handleRegistrationCallback(
       if (field !== 'store_type') return false;
       draft.store_type = value;
       break;
-    case 'reg_payment_type':
-      if (field !== 'payment_type') return false;
-      draft.payment_type = value;
-      break;
     case 'reg_delivery_time':
-      if (field !== 'delivery_time') return false;
-      draft.delivery_time = value;
+      if (field !== 'dt') return false;
+      draft.delivery_time = DELIVERY_TIME_VALUES[value] ?? value;
       break;
     default:
       return false;
@@ -348,9 +342,6 @@ export async function handleRegistrationText(
       if (!val) { await askStep(ctx, draft.step); return true; }
       draft.store_name = val;
       break;
-    case 'reg_legal_name':
-      draft.legal_name = val || undefined;
-      break;
     case 'reg_store_type':
       // This step uses inline buttons; unexpected text — re-prompt
       await askStep(ctx, draft.step);
@@ -363,10 +354,6 @@ export async function handleRegistrationText(
       if (!val) { await askStep(ctx, draft.step); return true; }
       draft.address_1 = val;
       break;
-    case 'reg_payment_type':
-      // This step uses inline buttons; unexpected text — re-prompt
-      await askStep(ctx, draft.step);
-      return true;
     case 'reg_delivery_time':
       // This step uses inline buttons; unexpected text — re-prompt
       await askStep(ctx, draft.step);

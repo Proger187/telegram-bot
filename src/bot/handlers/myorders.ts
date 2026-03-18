@@ -13,7 +13,7 @@ const ORDERS_LIMIT = 10;
 
 const STATUS_LABELS: Record<string, string> = {
   new: '\ud83d\udd95 \u041d\u043e\u0432\u044b\u0439',
-  transmitted: '\ud83d\udce4 \u041f\u0435\u0440\u0435\u0434\u0430\u043d',
+  transmitted: '\u23f3 \u0412 \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0435',
   accepted: '\u2705 \u041f\u0440\u0438\u043d\u044f\u0442',
   rejected: '\u274c \u041e\u0442\u043a\u043b\u043e\u043d\u0451\u043d',
   in_delivery: '\ud83d\ude9a \u0412 \u0434\u043e\u0441\u0442\u0430\u0432\u043a\u0435',
@@ -32,6 +32,7 @@ type OrderListRow = {
   total_amount: number;
   created_at: string;
   distributor_name: string;
+  product_names: string | null;
 };
 
 type OrderDetailRow = {
@@ -61,7 +62,7 @@ type OrderItemRow = {
 // ---------------------------------------------------------------------------
 
 export function isMyOrdersCallback(data: string): boolean {
-  return data.startsWith('mo:') || data.startsWith('order:repeat:');
+  return data.startsWith('mo:') || data.startsWith('order:repeat:') || data === 'order:repeat_last';
 }
 
 function encodeDetail(orderId: number): string {
@@ -79,6 +80,16 @@ function decodeRepeat(data: string): number | null {
   if (!data.startsWith('order:repeat:')) return null;
   const id = Number(data.slice('order:repeat:'.length));
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function shortOrderNumber(orderNumber: string): string {
+  // "ORD-20260314-0005" → "#0005"
+  const parts = orderNumber.split('-');
+  return '#' + (parts[parts.length - 1] ?? orderNumber);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +115,12 @@ export async function handleMyOrders(ctx: Context, db: Database.Database): Promi
   const orders = db
     .prepare(
       `SELECT o.id, o.order_number, o.status, o.total_amount, o.created_at,
-              d.name AS distributor_name
+              d.name AS distributor_name,
+              (SELECT GROUP_CONCAT(p.name, ', ')
+               FROM order_items oi2
+               JOIN products p ON p.id = oi2.product_id
+               WHERE oi2.order_id = o.id
+               LIMIT 3) AS product_names
        FROM orders o
        JOIN distributors d ON d.id = o.distributor_id
        WHERE o.store_profile_id = ?
@@ -124,15 +140,20 @@ export async function handleMyOrders(ctx: Context, db: Database.Database): Promi
   for (const o of orders) {
     const statusLabel = STATUS_LABELS[o.status] ?? o.status;
     const date = o.created_at.slice(0, 10);
-    lines.push(
-      `<b>#${escapeHtml(o.order_number)}</b> \u00b7 ${escapeHtml(o.distributor_name)} \u00b7 ${statusLabel} \u00b7 ${o.total_amount.toFixed(2)} \u0441\u043e\u043c \u00b7 ${date}`,
-    );
+    const short = shortOrderNumber(o.order_number);
+    let line = `<b>${escapeHtml(short)}</b> \u00b7 ${escapeHtml(o.distributor_name)} \u00b7 ${statusLabel} \u00b7 ${o.total_amount.toFixed(2)} \u0441\u043e\u043c \u00b7 ${date}`;
+    if (o.product_names) {
+      const truncated =
+        o.product_names.length > 60 ? o.product_names.slice(0, 60) + '...' : o.product_names;
+      line += `\n\u0422\u043e\u0432\u0430\u0440\u044b: ${escapeHtml(truncated)}`;
+    }
+    lines.push(line);
   }
 
   const keyboard: InlineKeyboardMarkup = {
     inline_keyboard: orders.map((o) => [
       {
-        text: `#${o.order_number} \u2014 ${STATUS_LABELS[o.status] ?? o.status} \u2192`,
+        text: `${shortOrderNumber(o.order_number)} \u2014 ${STATUS_LABELS[o.status] ?? o.status} \u2192`,
         callback_data: encodeDetail(o.id),
       },
     ]),
@@ -145,11 +166,40 @@ export async function handleMyOrders(ctx: Context, db: Database.Database): Promi
 // Callback router  mo:<id> and order:repeat:<id>
 // ---------------------------------------------------------------------------
 
+export async function handleRepeatLastOrder(
+  ctx: Context,
+  db: Database.Database,
+): Promise<void> {
+  const tgId = ctx.from?.id;
+  if (!tgId) return;
+  const lastOrder = db
+    .prepare(
+      `SELECT o.id FROM orders o
+       JOIN store_profiles sp ON sp.id = o.store_profile_id
+       JOIN users u ON u.id = sp.user_id
+       WHERE u.tg_id = ?
+       ORDER BY o.created_at DESC LIMIT 1`,
+    )
+    .get(String(tgId)) as { id: number } | undefined;
+  if (!lastOrder) {
+    await ctx.reply('У вас пока нет заказов для повтора.');
+    return;
+  }
+  await repeatOrder(ctx, lastOrder.id, db);
+}
+
 export async function handleMyOrdersCallback(
   ctx: Context,
   data: string,
   db: Database.Database,
 ): Promise<boolean> {
+  // Repeat last order
+  if (data === 'order:repeat_last') {
+    await ctx.answerCbQuery();
+    await handleRepeatLastOrder(ctx, db);
+    return true;
+  }
+
   // Detail view
   const detailId = decodeDetail(data);
   if (detailId !== null) {

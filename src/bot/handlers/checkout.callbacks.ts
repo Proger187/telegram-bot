@@ -9,9 +9,9 @@ import { OrdersService, CreateOrderV2Input } from '../../services/orders.service
 import {
   notifyDistributorManagers,
   notifyAdmin,
-  notifyBuyer,
   OrderV2Notification,
 } from '../../services/notifications.service';
+import { config } from '../../config/env';
 import { getShopMainKeyboard } from '../keyboards/shop-main';
 import { FavoritesRepository } from '../../db/repositories/favorites.repository';
 import { createLogger } from '../../utils/logger';
@@ -30,7 +30,7 @@ export function isCheckoutCallback(data: string): boolean {
 // ---------------------------------------------------------------------------
 // Checkout FSM draft (in-memory per user)
 // ---------------------------------------------------------------------------
-type CheckoutStep = 'select_address' | 'enter_comment' | 'confirm';
+type CheckoutStep = 'select_address' | 'confirm';
 
 type CheckoutDraft = {
   step: CheckoutStep;
@@ -41,9 +41,7 @@ type CheckoutDraft = {
 
 const checkoutDrafts = new Map<number, CheckoutDraft>();
 
-export function isCheckoutTextActive(tgId: number): boolean {
-  return checkoutDrafts.get(tgId)?.step === 'enter_comment';
-}
+
 
 function clearCheckoutDraft(tgId: number): void {
   checkoutDrafts.delete(tgId);
@@ -104,23 +102,6 @@ function confirmKeyboard() {
 }
 
 // ---------------------------------------------------------------------------
-// Step: show comment prompt after address chosen
-// ---------------------------------------------------------------------------
-async function askComment(ctx: Context): Promise<void> {
-  await ctx.reply(
-    ' Комментарий к заказу (или нажмите Пропустить):',
-    {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: ' Пропустить', callback_data: 'ck:skip_comment' }],
-          [{ text: ' Отменить', callback_data: 'ck:cancel' }],
-        ],
-      },
-    },
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Step: show order summary + confirm buttons
 // ---------------------------------------------------------------------------
 async function showSummary(ctx: Context, draft: CheckoutDraft, db: Database.Database, tgId: number): Promise<void> {
@@ -173,13 +154,14 @@ export async function startCheckout(ctx: Context, db: Database.Database): Promis
   if (addresses.length === 1) {
     // Auto-select single address
     const addr = addresses[0]!;
-    checkoutDrafts.set(tgId, {
-      step: 'enter_comment',
+    const draft: CheckoutDraft = {
+      step: 'confirm',
       addressId: addr.id,
       addressText: addr.address,
       comment: null,
-    });
-    await askComment(ctx);
+    };
+    checkoutDrafts.set(tgId, draft);
+    await showSummary(ctx, draft, db, tgId);
     return;
   }
 
@@ -192,26 +174,6 @@ export async function startCheckout(ctx: Context, db: Database.Database): Promis
   });
 
   await ctx.reply(' Выберите адрес доставки:', { reply_markup: addressKeyboard(addresses) });
-}
-
-// ---------------------------------------------------------------------------
-// Public: handle free-text input (comment step)
-// ---------------------------------------------------------------------------
-export async function handleCheckoutText(
-  ctx: Context,
-  tgId: number,
-  text: string,
-  db: Database.Database,
-): Promise<boolean> {
-  const draft = checkoutDrafts.get(tgId);
-  if (!draft || draft.step !== 'enter_comment') return false;
-
-  draft.comment = text.trim() || null;
-  draft.step = 'confirm';
-  checkoutDrafts.set(tgId, draft);
-
-  await showSummary(ctx, draft, db, tgId);
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,24 +211,14 @@ export async function handleCheckoutCallback(
     const addr = addrs.find((a) => a.id === addrId);
     if (!addr) { await ctx.reply(' Адрес не найден.'); return true; }
 
-    checkoutDrafts.set(tgId, {
-      step: 'enter_comment',
+    const newDraft: CheckoutDraft = {
+      step: 'confirm',
       addressId: addr.id,
       addressText: addr.address,
       comment: null,
-    });
-    await askComment(ctx);
-    return true;
-  }
-
-  // ck:skip_comment  no comment
-  if (data === 'ck:skip_comment') {
-    const draft = checkoutDrafts.get(tgId);
-    if (!draft) { await ctx.reply(' Сессия истекла. Начните с /catalog.'); return true; }
-    draft.comment = null;
-    draft.step = 'confirm';
-    checkoutDrafts.set(tgId, draft);
-    await showSummary(ctx, draft, db, tgId);
+    };
+    checkoutDrafts.set(tgId, newDraft);
+    await showSummary(ctx, newDraft, db, tgId);
     return true;
   }
 
@@ -391,30 +343,35 @@ async function processConfirm(
       // Fire-and-forget notifications — errors are logged inside each function
       void notifyDistributorManagers(bot, distributorId, notification, distItems, profile, db);
       void notifyAdmin(bot, notification, profile, db);
-      void notifyBuyer(bot, notification, distributor!, user.tg_id);
     }
 
     // Clear cart after all orders created
     cartRepo.clearCart(user.id);
 
-    // Confirm to buyer
-    const lines = [' <b>Заказы оформлены!</b>\n'];
+    // Build ONE combined confirmation message for the buyer
+    const confirmLines = ['✅ <b>Заказы оформлены!</b>', '', '📋 Ваши заказы:'];
     for (const r of results) {
-      lines.push(
-        ` <b>${r.orderNumber}</b>\n` +
-        ` ${escapeHtml(r.distributorName)}\n` +
-        ` ${r.total.toFixed(2)} сом\n` +
-        ` Статус:  Передан дистрибьютору`,
+      confirmLines.push(
+        '',
+        `🧾 <b>#${escapeHtml(r.orderNumber)}</b> — ${escapeHtml(r.distributorName)}`,
+        `💰 ${r.total.toFixed(2)} сом · ⏳ В обработке`,
       );
     }
-    lines.push('\nМы уведомим вас об изменении статуса.');
+    confirmLines.push(
+      '',
+      '📦 Ожидаемые сроки доставки: 1–3 рабочих дня.',
+    );
+    if (config.HOTLINE_CONTACT) {
+      confirmLines.push(`📞 По вопросам доставки: ${config.HOTLINE_CONTACT}`);
+    }
+    confirmLines.push('', 'Мы уведомим вас об изменении статуса заказа.');
 
     const hasFav = new FavoritesRepository(db).count(user.id) > 0;
-    await ctx.reply(lines.join('\n\n'), {
+    const hasOrders = true; // we just created at least one order
+    await ctx.reply(confirmLines.join('\n'), {
       parse_mode: 'HTML',
-      reply_markup: getShopMainKeyboard(hasFav),
+      reply_markup: getShopMainKeyboard(hasFav, hasOrders),
     });
-    await ctx.reply('📋 Используйте кнопку «📋 Мои заказы» для просмотра истории заказов.');
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Неизвестная ошибка';
     log.error('processConfirm error:', err);
