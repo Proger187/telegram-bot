@@ -371,9 +371,15 @@ export async function handleCatalogCallback(
       ],
     };
 
-    if (product.image_url) {
+    const images = product.images && product.images.length > 0
+      ? product.images
+      : (product.image_url ? [product.image_url] : []);
+
+    if (images.length === 0) {
+      await ctx.reply(cardText, { parse_mode: 'HTML', reply_markup: keyboard });
+    } else if (images.length === 1) {
       try {
-        await ctx.replyWithPhoto(product.image_url, {
+        await ctx.replyWithPhoto(images[0], {
           caption: cardText,
           parse_mode: 'HTML',
           reply_markup: keyboard,
@@ -382,6 +388,13 @@ export async function handleCatalogCallback(
         await ctx.reply(cardText, { parse_mode: 'HTML', reply_markup: keyboard });
       }
     } else {
+      await ctx.replyWithMediaGroup(
+        images.slice(0, 3).map((fileId, i) => ({
+          type: 'photo' as const,
+          media: fileId,
+          ...(i === 0 ? { caption: product.name, parse_mode: 'HTML' as const } : {}),
+        })),
+      );
       await ctx.reply(cardText, { parse_mode: 'HTML', reply_markup: keyboard });
     }
     return true;

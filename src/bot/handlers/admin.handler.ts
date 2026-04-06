@@ -3,6 +3,9 @@ import Database from 'better-sqlite3';
 import { isAdmin } from '../middlewares/admin.guard';
 import { DistributorsRepository, DistributorEntity } from '../../db/repositories/distributors.repository';
 import { buildDistributorExcel } from '../../services/excel-export.service';
+import { createLogger } from '../../utils/logger';
+
+const log = createLogger('admin');
 
 // ---------------------------------------------------------------------------
 // Callback prefix
@@ -46,14 +49,20 @@ const adminMenuKeyboard = {
   inline_keyboard: [
     [
       { text: '🏢 Дистрибьюторы', callback_data: 'admin:distributors' },
-      { text: '📦 Каталог', callback_data: 'admin:catalog' },
+      { text: '➕ Новый дистрибьютор', callback_data: 'admin:dist:add' },
     ],
     [
+      { text: '� Менеджеры', callback_data: 'admin:managers' },
       { text: '📋 Заказы', callback_data: 'admin:orders' },
+    ],
+    [
+      { text: '📦 Каталог', callback_data: 'admin:catalog' },
       { text: '👥 Клиенты', callback_data: 'admin:clients' },
     ],
-    [{ text: '💰 Биллинг', callback_data: 'admin:billing' }],
-    [{ text: '📊 Экспорт по дистрибьюторам', callback_data: 'admin:export' }],
+    [
+      { text: '💰 Биллинг', callback_data: 'admin:billing' },
+      { text: '📊 Экспорт', callback_data: 'admin:export' },
+    ],
   ],
 };
 
@@ -65,6 +74,73 @@ export async function handleAdminCommand(ctx: Context, db: Database.Database): P
   await ctx.reply('🔧 <b>Панель администратора</b>\n\nВыберите раздел:', {
     parse_mode: 'HTML',
     reply_markup: adminMenuKeyboard,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// admin:distributors
+// ---------------------------------------------------------------------------
+async function showManagers(ctx: Context, db: Database.Database): Promise<void> {
+  await ctx.answerCbQuery();
+
+  // Users with distributor_manager role
+  const managers = db.prepare(`
+    SELECT u.id, u.tg_id, u.username, u.full_name,
+           dm.distributor_id, d.name AS distributor_name, dm.is_active
+    FROM users u
+    LEFT JOIN distributor_managers dm ON dm.tg_id = u.tg_id
+    LEFT JOIN distributors d ON d.id = dm.distributor_id
+    WHERE u.role = 'distributor_manager'
+    ORDER BY u.id DESC LIMIT 30
+  `).all() as {
+    id: number; tg_id: string; username: string | null; full_name: string | null;
+    distributor_id: number | null; distributor_name: string | null; is_active: number | null;
+  }[];
+
+  if (managers.length === 0) {
+    await ctx.reply('👤 Менеджеров дистрибьюторов нет.', {
+      reply_markup: { inline_keyboard: [[{ text: '← Назад', callback_data: 'admin:back' }]] }
+    });
+    return;
+  }
+
+  const lines = managers.map((m) => {
+    const name = m.full_name ?? m.username ?? `tg:${m.tg_id}`;
+    const dist = m.distributor_name ? `→ ${m.distributor_name}` : '⚠️ Не привязан';
+    return `${name} ${dist}`;
+  });
+
+  const buttons = managers.map((m) => [{
+    text: `🔗 ${m.full_name ?? m.username ?? m.tg_id} — ${m.distributor_name ?? 'Не привязан'}`,
+    callback_data: `admin:link:mgr:${m.tg_id}`,
+  }]);
+
+  await ctx.reply(`👤 <b>Менеджеры дистрибьюторов</b>\n\n${lines.join('\n')}`, {
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: buttons },
+  });
+}
+
+async function showLinkDistributorPicker(
+  ctx: Context,
+  mgrTgId: string,
+  db: Database.Database,
+): Promise<void> {
+  await ctx.answerCbQuery();
+  const distributors = db
+    .prepare('SELECT id, name FROM distributors WHERE is_active = 1 ORDER BY name')
+    .all() as { id: number; name: string }[];
+  if (distributors.length === 0) {
+    await ctx.reply('⚠️ Нет активных дистрибьюторов. Сначала добавьте дистрибьютора.');
+    return;
+  }
+  await ctx.reply(`🏢 Выберите дистрибьютора для менеджера (ID: ${mgrTgId}):`, {
+    reply_markup: {
+      inline_keyboard: distributors.map((d) => [{
+        text: d.name,
+        callback_data: `admin:link:set:${mgrTgId}:${d.id}`,
+      }]),
+    },
   });
 }
 
@@ -469,6 +545,7 @@ export async function handleAdminText(
 // Main callback router for admin:* callbacks
 // ---------------------------------------------------------------------------
 export async function handleAdminCallback(
+  bot: Telegraf<Context>,
   ctx: Context,
   data: string,
   db: Database.Database,
@@ -481,8 +558,173 @@ export async function handleAdminCallback(
   const tgId = ctx.from?.id;
   if (!tgId) return;
 
+  if (data.startsWith('admin:pub:prod:')) {
+    await ctx.answerCbQuery();
+    const prodId = parseInt(data.slice('admin:pub:prod:'.length), 10);
+    if (!isNaN(prodId)) {
+      db.prepare("UPDATE products SET is_active = 1, updated_at = datetime('now') WHERE id = ?").run(prodId);
+      await ctx.reply(`✅ Товар #${prodId} опубликован.`);
+    }
+    return;
+  }
+
+  if (data.startsWith('admin:rej:prod:')) {
+    await ctx.answerCbQuery();
+    const prodId = parseInt(data.slice('admin:rej:prod:'.length), 10);
+    if (!isNaN(prodId)) {
+      db.prepare("UPDATE products SET is_active = 0, updated_at = datetime('now') WHERE id = ?").run(prodId);
+      await ctx.reply(`❌ Товар #${prodId} отклонён.`);
+    }
+    return;
+  }
+
   if (data === 'admin:distributors') {
     await showDistributors(ctx, db);
+    return;
+  }
+
+  if (data === 'admin:managers') {
+    await showManagers(ctx, db);
+    return;
+  }
+
+  if (data === 'admin:back') {
+    await ctx.answerCbQuery();
+    await ctx.reply('🔧 <b>Панель администратора</b>', { parse_mode: 'HTML', reply_markup: adminMenuKeyboard });
+    return;
+  }
+
+  if (data.startsWith('admin:link:mgr:')) {
+    const mgrTgId = data.slice('admin:link:mgr:'.length);
+    await showLinkDistributorPicker(ctx, mgrTgId, db);
+    return;
+  }
+
+  if (data.startsWith('admin:link:set:')) {
+    await ctx.answerCbQuery();
+    // format: admin:link:set:<tg_id>:<distributor_id>
+    const rest = data.slice('admin:link:set:'.length);
+    const lastColon = rest.lastIndexOf(':');
+    const mgrTgId = rest.slice(0, lastColon);
+    const distId = parseInt(rest.slice(lastColon + 1), 10);
+    if (!mgrTgId || isNaN(distId)) { await ctx.reply('❌ Неверные параметры.'); return; }
+
+    const existing = db.prepare('SELECT id FROM distributor_managers WHERE tg_id = ?').get(mgrTgId);
+    if (existing) {
+      db.prepare('UPDATE distributor_managers SET distributor_id = ?, is_active = 1 WHERE tg_id = ?').run(distId, mgrTgId);
+    } else {
+      db.prepare(
+        `INSERT INTO distributor_managers (distributor_id, tg_id, is_active) VALUES (?, ?, 1)`,
+      ).run(distId, mgrTgId);
+    }
+    const dist = db.prepare('SELECT name FROM distributors WHERE id = ?').get(distId) as { name: string } | undefined;
+    await ctx.reply(`✅ Менеджер (${mgrTgId}) привязан к дистрибьютору <b>${dist?.name ?? distId}</b>.`, { parse_mode: 'HTML' });
+    return;
+  }
+
+  if (data.startsWith('admin:approve:shop:')) {
+    await ctx.answerCbQuery();
+    const userId = parseInt(data.slice('admin:approve:shop:'.length), 10);
+    if (isNaN(userId)) return;
+    db.prepare("UPDATE store_profiles SET approval_status = 'approved' WHERE user_id = ?").run(userId);
+    const userRow = db
+      .prepare('SELECT tg_id FROM users WHERE id = ? LIMIT 1')
+      .get(userId) as { tg_id: string } | undefined;
+    if (userRow) {
+      try {
+        await bot.telegram.sendMessage(
+          userRow.tg_id,
+          '✅ <b>Ваша регистрация одобрена!</b>\n\nТеперь вы можете оформлять заказы. Нажмите /start чтобы начать.',
+          { parse_mode: 'HTML' },
+        );
+      } catch (err) {
+        log.error('Failed to notify shop_owner of approval:', err);
+      }
+    }
+    await ctx.reply('✅ Регистрация магазина одобрена.');
+    return;
+  }
+
+  if (data.startsWith('admin:reject:shop:')) {
+    await ctx.answerCbQuery();
+    const userId = parseInt(data.slice('admin:reject:shop:'.length), 10);
+    if (isNaN(userId)) return;
+    db.prepare("UPDATE store_profiles SET approval_status = 'rejected' WHERE user_id = ?").run(userId);
+    const userRow = db
+      .prepare('SELECT tg_id FROM users WHERE id = ? LIMIT 1')
+      .get(userId) as { tg_id: string } | undefined;
+    if (userRow) {
+      try {
+        await bot.telegram.sendMessage(
+          userRow.tg_id,
+          '❌ <b>Ваша заявка отклонена.</b>\n\nК сожалению, администратор отклонил вашу регистрацию. Пожалуйста, свяжитесь с поддержкой.',
+          { parse_mode: 'HTML' },
+        );
+      } catch (err) {
+        log.error('Failed to notify shop_owner of rejection:', err);
+      }
+    }
+    await ctx.reply('❌ Регистрация магазина отклонена.');
+    return;
+  }
+
+  if (data.startsWith('admin:approve:dist:')) {
+    await ctx.answerCbQuery();
+    const distTgId = data.slice('admin:approve:dist:'.length);
+    db.prepare("UPDATE distributor_applications SET status = 'approved' WHERE tg_id = ?").run(distTgId);
+
+    // Link the applicant to their chosen distributor in distributor_managers
+    const app = db
+      .prepare('SELECT full_name, phone, distributor_id FROM distributor_applications WHERE tg_id = ?')
+      .get(distTgId) as { full_name: string | null; phone: string | null; distributor_id: number | null } | undefined;
+
+    if (app?.distributor_id) {
+      // Activate the distributor company (may have been created as pending is_active=0)
+      db.prepare("UPDATE distributors SET is_active = 1, updated_at = datetime('now') WHERE id = ?").run(app.distributor_id);
+
+      // Upsert distributor_managers: update if exists (even inactive), insert if not
+      const alreadyLinked = db
+        .prepare('SELECT id FROM distributor_managers WHERE tg_id = ?')
+        .get(distTgId);
+      if (alreadyLinked) {
+        db.prepare(
+          'UPDATE distributor_managers SET distributor_id = ?, full_name = ?, phone = ?, is_active = 1 WHERE tg_id = ?',
+        ).run(app.distributor_id, app.full_name ?? null, app.phone ?? null, distTgId);
+      } else {
+        db.prepare(
+          `INSERT INTO distributor_managers (distributor_id, tg_id, full_name, phone, is_active)
+           VALUES (?, ?, ?, ?, 1)`,
+        ).run(app.distributor_id, distTgId, app.full_name ?? null, app.phone ?? null);
+      }
+    }
+
+    try {
+      await bot.telegram.sendMessage(
+        distTgId,
+        '✅ <b>Ваша заявка одобрена!</b>\n\nВы теперь можете работать как менеджер дистрибьютора. Нажмите /start чтобы начать.',
+        { parse_mode: 'HTML' },
+      );
+    } catch (err) {
+      log.error('Failed to notify distributor_manager of approval:', err);
+    }
+    await ctx.reply('✅ Заявка дистрибьютора одобрена.');
+    return;
+  }
+
+  if (data.startsWith('admin:reject:dist:')) {
+    await ctx.answerCbQuery();
+    const distTgId = data.slice('admin:reject:dist:'.length);
+    db.prepare("UPDATE distributor_applications SET status = 'rejected' WHERE tg_id = ?").run(distTgId);
+    try {
+      await bot.telegram.sendMessage(
+        distTgId,
+        '❌ <b>Ваша заявка отклонена.</b>\n\nК сожалению, администратор отклонил вашу заявку. Пожалуйста, свяжитесь с поддержкой.',
+        { parse_mode: 'HTML' },
+      );
+    } catch (err) {
+      log.error('Failed to notify distributor_manager of rejection:', err);
+    }
+    await ctx.reply('❌ Заявка дистрибьютора отклонена.');
     return;
   }
 

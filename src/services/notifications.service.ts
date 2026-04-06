@@ -202,3 +202,160 @@ export async function notifyAdmin(
     logAttempt(db, order.orderId, 'admin', adminTgId, 'failed');
   }
 }
+
+// ---------------------------------------------------------------------------
+// 3. Notify admin of a new shop_owner registration (pending approval)
+// ---------------------------------------------------------------------------
+export async function notifyAdminNewRegistration(
+  bot: Telegraf<Context>,
+  tgId: number,
+  draft: {
+    full_name?: string;
+    phone_primary?: string;
+    phone_secondary?: string;
+    store_name?: string;
+    store_type?: string;
+    city?: string;
+    address_1?: string;
+    delivery_time?: string;
+    delivery_comment?: string;
+  },
+  db: Database.Database,
+): Promise<void> {
+  const adminTgId = config.ADMIN_TG_ID;
+  if (!adminTgId) {
+    log.warn('ADMIN_TG_ID not configured — skipping registration notification.');
+    return;
+  }
+
+  const userRow = db
+    .prepare('SELECT id FROM users WHERE tg_id = ? LIMIT 1')
+    .get(String(tgId)) as { id: number } | undefined;
+  if (!userRow) return;
+
+  const text = [
+    `🆕 <b>Новая регистрация (магазин)</b>`,
+    `📅 ${formatDatetime(new Date())}`,
+    ``,
+    `👤 ФИО: ${escapeHtml(draft.full_name)}`,
+    `📞 Телефон: ${escapeHtml(draft.phone_primary)}`,
+    `📞 Доп. телефон: ${draft.phone_secondary ? escapeHtml(draft.phone_secondary) : '—'}`,
+    `🏪 Магазин: ${escapeHtml(draft.store_name)}`,
+    `🏬 Тип: ${escapeHtml(draft.store_type)}`,
+    `🏙 Город: ${escapeHtml(draft.city)}`,
+    `📍 Адрес: ${escapeHtml(draft.address_1)}`,
+    `⏰ Время доставки: ${escapeHtml(draft.delivery_time)}`,
+    `💬 Комментарий: ${draft.delivery_comment ? escapeHtml(draft.delivery_comment) : '—'}`,
+    `🔗 Telegram ID: ${tgId}`,
+  ].join('\n');
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: '✅ Одобрить', callback_data: `admin:approve:shop:${userRow.id}` },
+        { text: '❌ Отклонить', callback_data: `admin:reject:shop:${userRow.id}` },
+      ],
+    ],
+  };
+
+  try {
+    await bot.telegram.sendMessage(adminTgId, text, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard,
+    });
+  } catch (err) {
+    log.error('Failed to notify admin of new shop registration:', err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Notify admin of a new distributor_manager application (pending approval)
+// ---------------------------------------------------------------------------
+export async function notifyAdminDistributorApplication(
+  bot: Telegraf<Context>,
+  tgId: number,
+  draft: {
+    full_name?: string;
+    company?: string;
+    phone?: string;
+  },
+  db: Database.Database,
+): Promise<void> {
+  const adminTgId = config.ADMIN_TG_ID;
+  if (!adminTgId) {
+    log.warn('ADMIN_TG_ID not configured — skipping distributor application notification.');
+    return;
+  }
+
+  const text = [
+    `🆕 <b>Заявка дистрибьютора</b>`,
+    `📅 ${formatDatetime(new Date())}`,
+    ``,
+    `👤 ФИО: ${escapeHtml(draft.full_name)}`,
+    `🏢 Компания: ${draft.company ? escapeHtml(draft.company) : '—'}`,
+    `📞 Телефон: ${escapeHtml(draft.phone)}`,
+    `🔗 Telegram ID: ${tgId}`,
+  ].join('\n');
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: '✅ Одобрить', callback_data: `admin:approve:dist:${tgId}` },
+        { text: '❌ Отклонить', callback_data: `admin:reject:dist:${tgId}` },
+      ],
+    ],
+  };
+
+  try {
+    await bot.telegram.sendMessage(adminTgId, text, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard,
+    });
+  } catch (err) {
+    log.error('Failed to notify admin of distributor application:', err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Notify admin of a new product added by a distributor manager
+// ---------------------------------------------------------------------------
+export async function notifyAdminNewProduct(
+  bot: Telegraf<Context>,
+  product: { id: number; name: string; price: number },
+  distributorName: string,
+  db: Database.Database,
+): Promise<void> {
+  const adminTgId = config.ADMIN_TG_ID;
+  if (!adminTgId) {
+    log.warn('ADMIN_TG_ID not configured — skipping new product notification.');
+    return;
+  }
+
+  const text = [
+    `🆕 <b>Новый товар на проверке</b>`,
+    `📅 ${formatDatetime(new Date())}`,
+    ``,
+    `📦 Название: <b>${escapeHtml(product.name)}</b>`,
+    `💰 Цена: ${product.price.toFixed(2)} сом`,
+    `🏢 Дистрибьютор: ${escapeHtml(distributorName)}`,
+    `🆔 ID товара: ${product.id}`,
+  ].join('\n');
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: '✅ Опубликовать', callback_data: `admin:pub:prod:${product.id}` },
+        { text: '❌ Отклонить', callback_data: `admin:rej:prod:${product.id}` },
+      ],
+    ],
+  };
+
+  try {
+    await bot.telegram.sendMessage(adminTgId, text, {
+      parse_mode: 'HTML',
+      reply_markup: keyboard,
+    });
+  } catch (err) {
+    log.error('Failed to notify admin of new product:', err);
+  }
+}

@@ -1,4 +1,4 @@
-import { Context } from 'telegraf';
+import { Context, Telegraf } from 'telegraf';
 import Database from 'better-sqlite3';
 import {
   RegistrationDraft,
@@ -10,7 +10,7 @@ import {
 import { UsersRepository } from '../../db/repositories/users.repository';
 import { StoreProfilesRepository } from '../../db/repositories/store-profiles.repository';
 import { StoreAddressesRepository } from '../../db/repositories/store-addresses.repository';
-import { shopMainKeyboard } from '../keyboards/shop-main';
+import { notifyAdminNewRegistration } from '../../services/notifications.service';
 
 // ---------------------------------------------------------------------------
 // Inline keyboards for enumerated fields
@@ -140,6 +140,7 @@ async function finalizeRegistration(
   tgId: number,
   draft: RegistrationDraft,
   db: Database.Database,
+  bot: Telegraf<Context>,
 ): Promise<void> {
   const usersRepo = new UsersRepository(db);
   const profilesRepo = new StoreProfilesRepository(db);
@@ -171,6 +172,9 @@ async function finalizeRegistration(
   // Mark registration complete
   profilesRepo.setComplete(profile.id);
 
+  // Mark as pending admin approval
+  db.prepare("UPDATE store_profiles SET approval_status = 'pending' WHERE user_id = ?").run(user.id);
+
   // Add default delivery address
   if (draft.address_1) {
     addressesRepo.addAddress(profile.id, draft.address_1, null, true);
@@ -179,12 +183,11 @@ async function finalizeRegistration(
   clearRegDraft(tgId);
 
   await ctx.reply(
-    '✅ <b>Анкета заполнена!</b> Теперь вы можете оформить заказ.',
-    {
-      parse_mode: 'HTML',
-      reply_markup: shopMainKeyboard,
-    },
+    '✅ <b>Анкета отправлена!</b>\n\nВаши данные переданы администратору на проверку.\nВы получите уведомление, как только заявка будет рассмотрена.',
+    { parse_mode: 'HTML' },
   );
+
+  await notifyAdminNewRegistration(bot, tgId, draft, db);
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +262,7 @@ export async function handleRegistrationCallback(
   ctx: Context,
   data: string,
   db: Database.Database,
+  bot: Telegraf<Context>,
 ): Promise<boolean> {
   const tgId = ctx.from?.id;
   if (!tgId) return false;
@@ -272,7 +276,7 @@ export async function handleRegistrationCallback(
   if (data === 'reg:skip') {
     const next = nextStep(draft.step);
     if (next === 'reg_done') {
-      await finalizeRegistration(ctx, tgId, draft, db);
+      await finalizeRegistration(ctx, tgId, draft, db, bot);
       return true;
     }
     draft.step = next;
@@ -301,7 +305,7 @@ export async function handleRegistrationCallback(
 
   const next = nextStep(draft.step);
   if (next === 'reg_done') {
-    await finalizeRegistration(ctx, tgId, draft, db);
+    await finalizeRegistration(ctx, tgId, draft, db, bot);
     return true;
   }
 
@@ -320,6 +324,7 @@ export async function handleRegistrationText(
   tgId: number,
   text: string,
   db: Database.Database,
+  bot: Telegraf<Context>,
 ): Promise<boolean> {
   const draft = getRegDraft(tgId);
   if (!draft) return false;
@@ -367,7 +372,7 @@ export async function handleRegistrationText(
 
   const next = nextStep(draft.step);
   if (next === 'reg_done') {
-    await finalizeRegistration(ctx, tgId, draft, db);
+    await finalizeRegistration(ctx, tgId, draft, db, bot);
     return true;
   }
 

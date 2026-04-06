@@ -37,6 +37,8 @@ CREATE TABLE store_profiles (
   location_lat             REAL,
   location_lng             REAL,
   registration_complete    INTEGER NOT NULL DEFAULT 0 CHECK (registration_complete IN (0, 1)),
+  approval_status          TEXT    NOT NULL DEFAULT 'approved'
+                             CHECK (approval_status IN ('pending', 'approved', 'rejected')),
   created_at               TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at               TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

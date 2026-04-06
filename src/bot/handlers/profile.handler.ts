@@ -25,6 +25,10 @@ export function isAddAddrActive(tgId: number): boolean {
   return addAddrDrafts.has(tgId);
 }
 
+export function cancelAddAddrFsm(tgId: number): void {
+  addAddrDrafts.delete(tgId);
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

@@ -18,6 +18,15 @@ const roleSelectionKeyboard = {
   ],
 };
 
+const distManagerKeyboard = {
+  keyboard: [
+    [{ text: '📦 Управление каталогом' }],
+    [{ text: '📋 Мои заказы (дистрибьютор)' }],
+  ],
+  resize_keyboard: true,
+  one_time_keyboard: false,
+};
+
 // ---------------------------------------------------------------------------
 // /start
 // ---------------------------------------------------------------------------
@@ -40,6 +49,33 @@ export async function handleStart(ctx: Context, db: Database.Database): Promise<
 
   if (user.role === 'shop_owner') {
     if (!isRegistered(tgFrom.id, db)) {
+      // Check whether registration is complete but pending/rejected approval
+      const spRow = db
+        .prepare(
+          `SELECT sp.registration_complete, sp.approval_status
+           FROM users u JOIN store_profiles sp ON sp.user_id = u.id
+           WHERE u.tg_id = ? LIMIT 1`,
+        )
+        .get(String(tgFrom.id)) as
+        | { registration_complete: number; approval_status: string }
+        | undefined;
+
+      if (spRow?.registration_complete === 1 && spRow?.approval_status === 'pending') {
+        await ctx.reply(
+          '⏳ <b>Ваша заявка на проверке</b>\n\nАдминистратор рассмотрит её в ближайшее время. Вы получите уведомление.',
+          { parse_mode: 'HTML' },
+        );
+        return;
+      }
+
+      if (spRow?.registration_complete === 1 && spRow?.approval_status === 'rejected') {
+        await ctx.reply(
+          '❌ <b>Ваша заявка отклонена</b>\n\nК сожалению, администратор отклонил вашу регистрацию. Пожалуйста, свяжитесь с поддержкой.',
+          { parse_mode: 'HTML' },
+        );
+        return;
+      }
+
       // Role set but registration not complete → resume questionnaire
       await startRegistrationFlow(ctx, db);
       return;
@@ -64,7 +100,10 @@ export async function handleStart(ctx: Context, db: Database.Database): Promise<
   }
 
   if (user.role === 'distributor_manager') {
-    await ctx.reply(`👋 Привет, ${name}! Вы вошли как менеджер дистрибьютора. Ожидайте новых заказов.`);
+    await ctx.reply(
+      `👋 Привет, ${name}! Вы вошли как менеджер дистрибьютора.`,
+      { reply_markup: distManagerKeyboard },
+    );
     return;
   }
 

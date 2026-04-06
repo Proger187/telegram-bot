@@ -15,6 +15,7 @@ import { config } from '../../config/env';
 import { getShopMainKeyboard } from '../keyboards/shop-main';
 import { FavoritesRepository } from '../../db/repositories/favorites.repository';
 import { createLogger } from '../../utils/logger';
+import { appendOrderToExcel } from '../../services/orders-excel-sync.service';
 
 const log = createLogger('checkout');
 
@@ -43,7 +44,7 @@ const checkoutDrafts = new Map<number, CheckoutDraft>();
 
 
 
-function clearCheckoutDraft(tgId: number): void {
+export function clearCheckoutDraft(tgId: number): void {
   checkoutDrafts.delete(tgId);
 }
 
@@ -306,7 +307,10 @@ async function processConfirm(
   }
 
   const ordersService = new OrdersService(db);
-  const results: Array<{ orderNumber: string; distributorName: string; total: number }> = [];
+  const results: Array<{ orderNumber: string; distributorName: string; total: number; orderId: number }> = [];
+  const deliveryAddress = draft.addressId !== null
+    ? (db.prepare('SELECT address FROM store_addresses WHERE id = ?').get(draft.addressId) as { address: string } | undefined)
+    : undefined;
 
   try {
     for (const [distributorId, distItems] of byDistributor.entries()) {
@@ -329,6 +333,7 @@ async function processConfirm(
         orderNumber: result.orderNumber,
         distributorName: distributor?.name ?? `Дистрибьютор #${distributorId}`,
         total: result.totalAmount,
+        orderId: result.orderId,
       });
 
       const notification: OrderV2Notification = {
@@ -347,6 +352,31 @@ async function processConfirm(
 
     // Clear cart after all orders created
     cartRepo.clearCart(user.id);
+
+    // Fire-and-forget: append each order to the living CRM Excel log
+    for (const r of results) {
+      const productNames = db.prepare(`
+        SELECT GROUP_CONCAT(p.name || ' ×' || oi.qty, ', ') AS products
+        FROM order_items oi
+        JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = ?
+      `).get(r.orderId) as { products: string } | undefined;
+
+      void appendOrderToExcel({
+        orderNumber:  r.orderNumber,
+        createdAt:    new Date().toISOString().slice(0, 16).replace('T', ' '),
+        storeName:    profile.store_name ?? '',
+        contactName:  profile.contact_full_name ?? '',
+        phone:        profile.phone_primary ?? '',
+        address:      deliveryAddress?.address ?? '',
+        products:     productNames?.products ?? '',
+        distributor:  r.distributorName,
+        deliveryTime: profile.preferred_delivery_time ?? '',
+        total:        r.total,
+        commission:   Math.round(r.total * 0.05 * 100) / 100,
+        status:       'В обработке',
+      });
+    }
 
     // Build ONE combined confirmation message for the buyer
     const confirmLines = ['✅ <b>Заказы оформлены!</b>', '', '📋 Ваши заказы:'];

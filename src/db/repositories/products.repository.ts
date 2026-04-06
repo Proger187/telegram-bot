@@ -26,6 +26,7 @@ export type ProductEntity = {
   taste: string | null;
   color: string | null;
   expiry_days: number | null;
+  images?: string[];
 };
 
 const COLS = [
@@ -66,6 +67,28 @@ export class ProductsRepository {
     const row = this.db
       .prepare(`SELECT ${COLS} FROM products WHERE id = ? LIMIT 1`)
       .get(id) as ProductEntity | undefined;
-    return row ?? null;
+    if (!row) return null;
+    const images = this.db
+      .prepare('SELECT file_id FROM product_images WHERE product_id = ? ORDER BY sort_order')
+      .all(id) as { file_id: string }[];
+    row.images = images.map((r) => r.file_id);
+    return row;
+  }
+
+  findBySubcategoryWithImages(subcategoryId: number, brandId?: number): ProductEntity[] {
+    const rows = (brandId !== undefined
+      ? this.db
+          .prepare(`SELECT ${COLS} FROM products WHERE subcategory_id = ? AND brand_id = ? AND is_active = 1 ORDER BY name`)
+          .all(subcategoryId, brandId)
+      : this.db
+          .prepare(`SELECT ${COLS} FROM products WHERE subcategory_id = ? AND is_active = 1 ORDER BY name`)
+          .all(subcategoryId)) as ProductEntity[];
+    for (const p of rows) {
+      const imgs = this.db
+        .prepare('SELECT file_id FROM product_images WHERE product_id = ? ORDER BY sort_order')
+        .all(p.id) as { file_id: string }[];
+      p.images = imgs.map((r) => r.file_id);
+    }
+    return rows;
   }
 }

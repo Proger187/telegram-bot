@@ -10,12 +10,13 @@ import {
 } from './commands';
 import { handleShopAction, isShopActionCallback } from './shop.actions';
 import { handleMyOrdersCallback, isMyOrdersCallback, handleRepeatLastOrder } from './myorders';
-import { isRoleCallback, handleRoleCallback } from './role.handler';
+import { isRoleCallback, handleRoleCallback, isDistAppFsmActive, handleDistAppText, isDistAppCallback, handleDistAppCallback, cancelDistAppFsm } from './role.handler';
 import {
   isRegistrationCallback,
   handleRegistrationCallback,
   handleRegistrationText,
 } from '../flows/registration.flow';
+import { clearRegDraft } from '../flows/registration-draft';
 import {
   isProfileCallback,
   handleProfileCallback,
@@ -24,7 +25,7 @@ import {
   handleMyProfile,
 } from './profile.handler';
 import { isCartCallback, handleCartCallback } from './cart.handler';
-import { isCheckoutCallback, handleCheckoutCallback } from './checkout.callbacks';
+import { isCheckoutCallback, handleCheckoutCallback, clearCheckoutDraft } from './checkout.callbacks';
 import { isFavoriteCallback, handleFavoriteCallback, handleFavorites } from './favorites.handler';
 import {
   isAdminCallback,
@@ -34,6 +35,16 @@ import {
   handleAdminCommand,
   handleAdminText,
 } from './admin.handler';
+import {
+  isDistCatalogCallback,
+  handleDistCatalog,
+  handleDistCatalogCallback,
+  handleAddProductText,
+  handleAddProductPhoto,
+  isAddProductFsmActive,
+} from './dist-catalog.handler';
+import { cancelAddAddrFsm } from './profile.handler';
+import { addProductDrafts } from '../flows/add-product-draft';
 import { config } from '../../config/env';
 import { createLogger } from '../../utils/logger';
 
@@ -64,6 +75,17 @@ export function registerBaseHandlers(
   // /start
   bot.start(async (ctx) => safeHandle(ctx, '/start', () => handleStart(ctx, db)));
 
+  // /cancel — clears all active FSMs and restarts
+  bot.command('cancel', async (ctx) => {
+    const tgId = ctx.from.id;
+    clearRegDraft(tgId);
+    cancelDistAppFsm(tgId);
+    clearCheckoutDraft(tgId);
+    cancelAddAddrFsm(tgId);
+    addProductDrafts.delete(tgId);
+    await ctx.reply('❌ Действие отменено. Нажмите /start чтобы начать заново.');
+  });
+
   // /help
   bot.help(async (ctx) => safeHandle(ctx, '/help', () => handleHelp(ctx)));
 
@@ -81,6 +103,17 @@ export function registerBaseHandlers(
     const text = ctx.message.text;
     if (text.startsWith('/')) return;
     const tgIdText = ctx.from.id;
+
+    // Universal cancel — any FSM or plain text
+    if (text.toLowerCase() === 'отмена' || text === '❌ Отмена') {
+      clearRegDraft(tgIdText);
+      cancelDistAppFsm(tgIdText);
+      clearCheckoutDraft(tgIdText);
+      cancelAddAddrFsm(tgIdText);
+      addProductDrafts.delete(tgIdText);
+      await ctx.reply('❌ Действие отменено. Нажмите /start чтобы начать заново.');
+      return;
+    }
     if (isAdminFsmActive(tgIdText) || isBillingInputActive(tgIdText)) {
       if (await handleAdminText(ctx, tgIdText, text, db)) return;
     }
@@ -91,6 +124,10 @@ export function registerBaseHandlers(
     // Navigation guard: main keyboard buttons
     if (text === '📦 Заказать') {
       await safeHandle(ctx, 'заказать', () => handleCatalog(ctx, db));
+      return;
+    }
+    if (text === '📦 Управление каталогом') {
+      await safeHandle(ctx, 'distcatalog', () => handleDistCatalog(ctx, db));
       return;
     }
     if (text === '📋 Мои заказы') {
@@ -115,11 +152,25 @@ export function registerBaseHandlers(
       );
       return;
     }
+    if (isAddProductFsmActive(ctx.from.id)) {
+      if (await handleAddProductText(ctx, ctx.from.id, text, db)) return;
+    }
     if (isAddAddrActive(ctx.from.id)) {
       if (await handleProfileText(ctx, ctx.from.id, text, db)) return;
     }
-    if (await handleRegistrationText(ctx, ctx.from.id, text, db)) return;
+    if (isDistAppFsmActive(ctx.from.id)) {
+      if (await handleDistAppText(ctx, ctx.from.id, text, db, bot)) return;
+    }
+    if (await handleRegistrationText(ctx, ctx.from.id, text, db, bot)) return;
     await safeHandle(ctx, 'text', () => handleFlowText(bot, ctx, text, db));
+  });
+
+  // Photo messages — for add-product FSM
+  bot.on('photo', async (ctx) => {
+    if (!ctx.from) return;
+    if (isAddProductFsmActive(ctx.from.id)) {
+      await safeHandle(ctx, 'photo', () => handleAddProductPhoto(ctx, db, bot));
+    }
   });
 
   // ------------------------------------------------------------------
@@ -132,12 +183,18 @@ export function registerBaseHandlers(
     await safeHandle(ctx, `cb:${data.slice(0, 20)}`, async () => {
       // 0. Выбор роли (role:*)
       if (isRoleCallback(data)) {
-        await handleRoleCallback(ctx, data, db);
+        await handleRoleCallback(ctx, data, db, bot);
+        return;
+      }
+
+      // 0a. Анкета дистрибьютора (dist_app:*)
+      if (isDistAppCallback(data)) {
+        await handleDistAppCallback(ctx, data, db, bot);
         return;
       }
 
       // 0b. Шаги регистрации магазина (reg:*)
-      if (await handleRegistrationCallback(ctx, data, db)) return;
+      if (await handleRegistrationCallback(ctx, data, db, bot)) return;
 
       // 0c. Профиль и адреса (profile:*)
       if (isProfileCallback(data)) {
@@ -186,7 +243,13 @@ export function registerBaseHandlers(
 
       // 7. Панель администратора (admin:*)
       if (isAdminCallback(data)) {
-        await handleAdminCallback(ctx, data, db);
+        await handleAdminCallback(bot, ctx, data, db);
+        return;
+      }
+
+      // 8. Каталог дистрибьютора (dist:cat:* and ap:*)
+      if (isDistCatalogCallback(data)) {
+        await handleDistCatalogCallback(ctx, data, db, bot);
       }
     });
   });
