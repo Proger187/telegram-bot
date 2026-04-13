@@ -1,19 +1,20 @@
 import { Context, Telegraf } from 'telegraf';
 import Database from 'better-sqlite3';
-import { UsersRepository } from '../../db/repositories/users.repository';
-import { mainMenuKeyboard, isMenuCallback, parseMenuCallback } from '../keyboards/menu';
-import { handleMyOrders } from './myorders';
-import { isRegistered } from '../utils/auth';
-import { startRegistrationFlow } from '../flows/registration.flow';
-import { getShopMainKeyboard } from '../keyboards/shop-main';
-import { FavoritesRepository } from '../../db/repositories/favorites.repository';
+import { UsersRepository } from '../../db/repositories/users.repository.js';
+import { ManagersRepository } from '../../db/repositories/managers.repository.js';
+import { mainMenuKeyboard, isMenuCallback, parseMenuCallback } from '../keyboards/menu.js';
+import { handleMyOrders } from './myorders.js';
+import { isRegistered } from '../utils/auth.js';
+import { startRegistrationFlow } from '../flows/registration.flow.js';
+import { getShopMainKeyboard } from '../keyboards/shop-main.js';
+import { FavoritesRepository } from '../../db/repositories/favorites.repository.js';
 
 export { handleMyOrders };
 
 const roleSelectionKeyboard = {
   inline_keyboard: [
-    [{ text: '🏪 Магазин', callback_data: 'role:shop_owner' }],
-    [{ text: '🚚 Я дистрибьютор', callback_data: 'role:distributor_manager' }],
+    [{ text: '🏪 Я владелец магазина', callback_data: 'role:shop_owner' }],
+    [{ text: '📋 Я менеджер по продажам', callback_data: 'role:manager' }],
   ],
 };
 
@@ -56,8 +57,23 @@ export async function handleStart(ctx: Context, db: Database.Database): Promise<
     return;
   }
 
-  if (user.role === 'distributor_manager') {
-    await ctx.reply(`👋 Привет, ${name}! Вы вошли как менеджер дистрибьютора. Ожидайте новых заказов.`);
+  if (user.role === 'manager') {
+    const mgr = new ManagersRepository(db).findByTgId(String(tgFrom.id));
+    if (!mgr || mgr.status === 'pending') {
+      await ctx.reply('⏳ Ваша заявка ещё рассматривается администратором.');
+      return;
+    }
+    if (mgr.status === 'rejected') {
+      await ctx.reply('❌ Ваша заявка была отклонена. Обратитесь в поддержку.');
+      return;
+    }
+    // Approved manager
+    await ctx.reply('👋 Добро пожаловать!\n\nВы будете получать уведомления о новых заказах.', {
+      reply_markup: {
+        keyboard: [[{ text: '📋 Мои уведомления' }]],
+        resize_keyboard: true,
+      },
+    });
     return;
   }
 
@@ -87,8 +103,8 @@ export async function handleCatalog(
   if (!user?.role) {
     const roleKeyboard = {
       inline_keyboard: [
-        [{ text: '🏪 Магазин', callback_data: 'role:shop_owner' }],
-        [{ text: '🚚 Я дистрибьютор', callback_data: 'role:distributor_manager' }],
+        [{ text: '🏪 Я владелец магазина', callback_data: 'role:shop_owner' }],
+        [{ text: '📋 Я менеджер по продажам', callback_data: 'role:manager' }],
       ],
     };
     await ctx.reply(
@@ -104,7 +120,7 @@ export async function handleCatalog(
     return;
   }
 
-  const { startOrderFlow } = await import('../flows/order.flow');
+  const { startOrderFlow } = await import('../flows/order.flow.js');
   await startOrderFlow(ctx, db);
 }
 

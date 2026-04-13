@@ -1,12 +1,10 @@
 ﻿// ---------------------------------------------------------------------------
-// OrderDraft FSM  Task 3.3 (multi-level catalog navigation)
+// OrderDraft FSM  multi-level catalog navigation
 // ---------------------------------------------------------------------------
 
 export type OrderDraftStep =
-  | 'select_distributor'
   | 'select_category'
   | 'select_subcategory'
-  | 'select_brand'
   | 'select_product'
   | 'view_product'
   | 'enter_qty'
@@ -14,14 +12,10 @@ export type OrderDraftStep =
 
 export type OrderDraft = {
   step: OrderDraftStep;
-  distributorId?: number;
-  distributorName?: string;
   categoryId?: number;
   categoryName?: string;
   subcategoryId?: number;
   subcategoryName?: string;
-  brandId?: number | null;
-  brandName?: string | null;
   productId?: number;
   productName?: string;
   productMinQty?: number;

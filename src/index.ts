@@ -5,6 +5,7 @@ import { applyMigrations } from './db/migrate';
 import { createSqliteConnection } from './db/sqlite';
 import { buildBot } from './bot/bot';
 import { log } from './utils/logger';
+import { ensureSheetHeaders } from './services/google-sheets.service';
 
 function ensureDir(filePath: string): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -48,6 +49,7 @@ async function bootstrap(): Promise<void> {
 
   await bot.launch({ dropPendingUpdates: true });
   log.info('Bot started.');
+  void ensureSheetHeaders();
 
   // 4. Graceful shutdown
   const shutdown = (signal: string) => async (): Promise<void> => {

@@ -1,7 +1,10 @@
+﻿import fs from 'node:fs';
+import path from 'node:path';
 import { Context, Telegraf } from 'telegraf';
 import Database from 'better-sqlite3';
-import { isAdmin } from '../middlewares/admin.guard';
-import { DistributorsRepository, DistributorEntity } from '../../db/repositories/distributors.repository';
+import { isAdmin } from '../middlewares/admin.guard.js';
+import { ManagersRepository, Manager } from '../../db/repositories/managers.repository.js';
+import { config } from '../../config/env.js';
 
 // ---------------------------------------------------------------------------
 // Callback prefix
@@ -13,103 +16,32 @@ export function isAdminCallback(data: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Mini-FSM for "Add distributor" flow
-// ---------------------------------------------------------------------------
-type AddDistributorStep = 'name' | 'commission' | 'chat_id';
-
-type AddDistributorDraft = {
-  step: AddDistributorStep;
-  name?: string;
-  commission?: number;
-};
-
-const addDistributorDrafts = new Map<number, AddDistributorDraft>();
-
-export function isAdminFsmActive(tgId: number): boolean {
-  return addDistributorDrafts.has(tgId);
-}
-
-// ---------------------------------------------------------------------------
-// Mini-FSM for "Billing period" input
-// ---------------------------------------------------------------------------
-const billingDrafts = new Set<number>(); // tgIds waiting for YYYY-MM input
-
-export function isBillingInputActive(tgId: number): boolean {
-  return billingDrafts.has(tgId);
-}
-
-// ---------------------------------------------------------------------------
 // Admin menu
 // ---------------------------------------------------------------------------
 const adminMenuKeyboard = {
   inline_keyboard: [
-    [
-      { text: '🏢 Дистрибьюторы', callback_data: 'admin:distributors' },
-      { text: '📦 Каталог', callback_data: 'admin:catalog' },
-    ],
-    [
-      { text: '📋 Заказы', callback_data: 'admin:orders' },
-      { text: '👥 Клиенты', callback_data: 'admin:clients' },
-    ],
-    [{ text: '💰 Биллинг', callback_data: 'admin:billing' }],
+    [{ text: '📋 Заказы',        callback_data: 'admin:orders' }],
+    [{ text: '👥 Менеджеры',     callback_data: 'admin:managers' }],
+    [{ text: '🛍 Магазины',      callback_data: 'admin:shops' }],
+    [{ text: '📦 Каталог',       callback_data: 'admin:catalog' }],
+    [{ text: '📊 Экспорт Excel', callback_data: 'admin:export' }],
   ],
 };
 
 export async function handleAdminCommand(ctx: Context, db: Database.Database): Promise<void> {
   if (!isAdmin(ctx)) {
-    await ctx.reply('⛔ Доступ запрещён.');
+    await ctx.reply('\u26D4 \u0414\u043E\u0441\u0442\u0443\u043F \u0437\u0430\u043F\u0440\u0435\u0449\u0451\u043D.');
     return;
   }
-  await ctx.reply('🔧 <b>Панель администратора</b>\n\nВыберите раздел:', {
+  void db;
+  await ctx.reply('\uD83D\uDD27 <b>\u041F\u0430\u043D\u0435\u043B\u044C \u0430\u0434\u043C\u0438\u043D\u0438\u0441\u0442\u0440\u0430\u0442\u043E\u0440\u0430</b>\n\n\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0440\u0430\u0437\u0434\u0435\u043B:', {
     parse_mode: 'HTML',
     reply_markup: adminMenuKeyboard,
   });
 }
 
 // ---------------------------------------------------------------------------
-// admin:distributors
-// ---------------------------------------------------------------------------
-async function showDistributors(ctx: Context, db: Database.Database): Promise<void> {
-  await ctx.answerCbQuery();
-  const repo = new DistributorsRepository(db);
-  const all = (db.prepare(
-    'SELECT id, name, description, commission_percent, is_active, admin_chat_id, created_at, updated_at FROM distributors ORDER BY name',
-  ).all() as DistributorEntity[]);
-
-  if (all.length === 0) {
-    await ctx.reply('Дистрибьюторов нет.', {
-      reply_markup: {
-        inline_keyboard: [[{ text: '➕ Добавить', callback_data: 'admin:dist:add' }]],
-      },
-    });
-    return;
-  }
-
-  const lines = all.map(
-    (d) =>
-      `${d.is_active ? '🟢' : '🔴'} <b>${d.name}</b> — ${d.commission_percent}% комиссия`,
-  );
-  const keyboard = {
-    inline_keyboard: [
-      ...all.map((d) => [
-        { text: `✏️ ${d.name}`, callback_data: `admin:dist:edit:${d.id}` },
-        {
-          text: d.is_active ? '🔴 Деактивировать' : '🟢 Активировать',
-          callback_data: `admin:dist:toggle:${d.id}`,
-        },
-      ]),
-      [{ text: '➕ Добавить', callback_data: 'admin:dist:add' }],
-    ],
-  };
-
-  await ctx.reply(`🏢 <b>Дистрибьюторы</b>\n\n${lines.join('\n')}`, {
-    parse_mode: 'HTML',
-    reply_markup: keyboard,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// admin:orders  (with optional status filter)
+// admin:orders
 // ---------------------------------------------------------------------------
 type OrderRow = {
   id: number;
@@ -117,18 +49,23 @@ type OrderRow = {
   status: string;
   total_amount: number;
   created_at: string;
-  distributor_name: string;
   store_name: string | null;
 };
 
+type OrderItemRow = {
+  product_name: string;
+  qty: number;
+  unit_price: number;
+  total_price: number;
+};
+
 const STATUS_LABELS: Record<string, string> = {
-  new: 'Новый',
-  transmitted: 'Передан',
-  accepted: 'Принят',
-  rejected: 'Отклонён',
-  in_delivery: 'В доставке',
-  completed: 'Завершён',
-  cancelled: 'Отменён',
+  new: '\u041D\u043E\u0432\u044B\u0439',
+  accepted: '\u041F\u0440\u0438\u043D\u044F\u0442',
+  rejected: '\u041E\u0442\u043A\u043B\u043E\u043D\u0451\u043D',
+  in_delivery: '\u0412 \u0434\u043E\u0441\u0442\u0430\u0432\u043A\u0435',
+  completed: '\u0417\u0430\u0432\u0435\u0440\u0448\u0451\u043D',
+  cancelled: '\u041E\u0442\u043C\u0435\u043D\u0451\u043D',
 };
 
 async function showOrders(
@@ -138,15 +75,13 @@ async function showOrders(
 ): Promise<void> {
   await ctx.answerCbQuery();
 
-  const where =
-    filter === 'all' ? '' : 'WHERE o.status = ?';
+  const where = filter === 'all' ? '' : 'WHERE o.status = ?';
 
   const rows = db
     .prepare(
       `SELECT o.id, o.order_number, o.status, o.total_amount, o.created_at,
-              d.name AS distributor_name, sp.store_name
+              sp.store_name
        FROM orders o
-       JOIN distributors d ON d.id = o.distributor_id
        LEFT JOIN store_profiles sp ON sp.id = o.store_profile_id
        ${where}
        ORDER BY o.created_at DESC LIMIT 20`,
@@ -154,15 +89,14 @@ async function showOrders(
     .all(...(filter === 'all' ? [] : [filter])) as OrderRow[];
 
   const filterBar = [
-    { text: 'Новые', callback_data: 'admin:orders:new' },
-    { text: 'Переданы', callback_data: 'admin:orders:transmitted' },
-    { text: 'Принятые', callback_data: 'admin:orders:accepted' },
-    { text: 'Отклонённые', callback_data: 'admin:orders:rejected' },
-    { text: 'Все', callback_data: 'admin:orders:all' },
+    { text: '\u041D\u043E\u0432\u044B\u0435', callback_data: 'admin:orders:new' },
+    { text: '\u041F\u0440\u0438\u043D\u044F\u0442\u044B\u0435', callback_data: 'admin:orders:accepted' },
+    { text: '\u041E\u0442\u043A\u043B\u043E\u043D\u0451\u043D\u043D\u044B\u0435', callback_data: 'admin:orders:rejected' },
+    { text: '\u0412\u0441\u0435', callback_data: 'admin:orders:all' },
   ];
 
   if (rows.length === 0) {
-    await ctx.reply('📋 Заказов не найдено.', {
+    await ctx.reply('\uD83D\uDCCB \u0417\u0430\u043A\u0430\u0437\u043E\u0432 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E.', {
       reply_markup: { inline_keyboard: [filterBar] },
     });
     return;
@@ -170,27 +104,20 @@ async function showOrders(
 
   const orderButtons = rows.map((r) => [
     {
-      text: `#${r.order_number} · ${r.distributor_name} · ${STATUS_LABELS[r.status] ?? r.status} · ${r.total_amount.toFixed(0)} сом`,
+      text: `#${r.order_number} \u00B7 ${STATUS_LABELS[r.status] ?? r.status} \u00B7 ${r.total_amount.toFixed(0)} \u0441\u043E\u043C`,
       callback_data: `admin:order:${r.id}`,
     },
   ]);
 
-  await ctx.reply(`📋 <b>Заказы</b> (${filter === 'all' ? 'все' : STATUS_LABELS[filter] ?? filter})`, {
+  await ctx.reply(`\uD83D\uDCCB <b>\u0417\u0430\u043A\u0430\u0437\u044B</b> (${filter === 'all' ? '\u0432\u0441\u0435' : STATUS_LABELS[filter] ?? filter})`, {
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: [...orderButtons, filterBar] },
   });
 }
 
 // ---------------------------------------------------------------------------
-// admin:order:<id>  — order detail
+// admin:order:<id>
 // ---------------------------------------------------------------------------
-type OrderItemRow = {
-  product_name: string;
-  qty: number;
-  unit_price: number;
-  total_price: number;
-};
-
 async function showOrderDetail(
   ctx: Context,
   db: Database.Database,
@@ -200,12 +127,13 @@ async function showOrderDetail(
 
   const order = db
     .prepare(
-      `SELECT o.*, d.name AS distributor_name, sp.store_name, sp.contact_full_name, sp.phone_primary,
+      `SELECT o.id, o.order_number, o.status, o.total_amount, o.created_at,
+              o.customer_comment,
+              sp.store_name, sp.contact_full_name, sp.phone_primary,
               sa.address AS delivery_address
        FROM orders o
-       JOIN distributors d ON d.id = o.distributor_id
        LEFT JOIN store_profiles sp ON sp.id = o.store_profile_id
-       LEFT JOIN store_addresses sa ON sa.id = o.delivery_address_id
+       LEFT JOIN store_addresses sa ON sa.id = o.address_id
        WHERE o.id = ?`,
     )
     .get(orderId) as (OrderRow & {
@@ -216,7 +144,7 @@ async function showOrderDetail(
   }) | undefined;
 
   if (!order) {
-    await ctx.reply('❌ Заказ не найден.');
+    await ctx.reply('\u274C \u0417\u0430\u043A\u0430\u0437 \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D.');
     return;
   }
 
@@ -229,237 +157,166 @@ async function showOrderDetail(
     .all(orderId) as OrderItemRow[];
 
   const itemLines = items
-    .map((it) => `  • ${it.product_name} × ${it.qty} × ${it.unit_price.toFixed(2)} = ${it.total_price.toFixed(2)} сом`)
+    .map((it) => `  \u2022 ${it.product_name} \u00D7 ${it.qty} \u00D7 ${it.unit_price.toFixed(2)} = ${it.total_price.toFixed(2)} \u0441\u043E\u043C`)
     .join('\n');
 
   const text =
-    `📋 <b>Заказ #${order.order_number}</b>\n` +
-    `Статус: ${STATUS_LABELS[order.status] ?? order.status}\n` +
-    `Дистрибьютор: ${order.distributor_name}\n` +
-    `Магазин: ${order.store_name ?? '—'}\n` +
-    `Контакт: ${(order as any).contact_full_name ?? '—'}\n` +
-    `Телефон: ${(order as any).phone_primary ?? '—'}\n` +
-    `Адрес: ${(order as any).delivery_address ?? '—'}\n` +
-    `Комментарий: ${(order as any).customer_comment ?? '—'}\n\n` +
-    `<b>Позиции:</b>\n${itemLines || '  (нет данных)'}\n\n` +
-    `💰 Итого: <b>${order.total_amount.toFixed(2)} сом</b>\n` +
-    `📅 ${order.created_at}`;
+    `\uD83D\uDCCB <b>\u0417\u0430\u043A\u0430\u0437 #${order.order_number}</b>\n` +
+    `\u0421\u0442\u0430\u0442\u0443\u0441: ${STATUS_LABELS[order.status] ?? order.status}\n` +
+    `\uD83C\uDFEA \u041C\u0430\u0433\u0430\u0437\u0438\u043D: ${order.store_name ?? '\u2014'}\n` +
+    `\uD83D\uDC64 \u041A\u043E\u043D\u0442\u0430\u043A\u0442: ${order.contact_full_name ?? '\u2014'}\n` +
+    `\uD83D\uDCDE \u0422\u0435\u043B\u0435\u0444\u043E\u043D: ${order.phone_primary ?? '\u2014'}\n` +
+    `\uD83D\uDCCD \u0410\u0434\u0440\u0435\u0441: ${order.delivery_address ?? '\u2014'}\n` +
+    `\uD83D\uDCAC \u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0439: ${order.customer_comment ?? '\u2014'}\n\n` +
+    `<b>\u041F\u043E\u0437\u0438\u0446\u0438\u0438:</b>\n${itemLines || '  (\u043D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445)'}\n\n` +
+    `\uD83D\uDCB0 \u0418\u0442\u043E\u0433\u043E: <b>${order.total_amount.toFixed(2)} \u0441\u043E\u043C</b>\n` +
+    `\uD83D\uDCC5 ${order.created_at}`;
 
   await ctx.reply(text, {
     parse_mode: 'HTML',
     reply_markup: {
-      inline_keyboard: [[{ text: '◀ К списку заказов', callback_data: 'admin:orders:all' }]],
+      inline_keyboard: [[{ text: '\u25C4 \u041A \u0441\u043F\u0438\u0441\u043A\u0443 \u0437\u0430\u043A\u0430\u0437\u043E\u0432', callback_data: 'admin:orders:all' }]],
     },
   });
 }
 
 // ---------------------------------------------------------------------------
-// admin:clients
+// admin:shops
 // ---------------------------------------------------------------------------
-type ClientRow = {
+type ShopRow = {
+  user_id: number;
   store_name: string | null;
   contact_full_name: string | null;
   phone_primary: string | null;
   city: string | null;
-  created_at: string;
+  approval_status: string;
+  tg_id: string;
 };
 
-async function showClients(ctx: Context, db: Database.Database): Promise<void> {
+async function showShops(ctx: Context, db: Database.Database): Promise<void> {
   await ctx.answerCbQuery();
 
-  const rows = db
+  const pending = db
     .prepare(
-      `SELECT store_name, contact_full_name, phone_primary, city, created_at
-       FROM store_profiles WHERE registration_complete = 1
-       ORDER BY created_at DESC LIMIT 20`,
+      `SELECT sp.user_id, sp.store_name, sp.contact_full_name, sp.phone_primary,
+              sp.city, sp.approval_status, u.tg_id
+       FROM store_profiles sp JOIN users u ON u.id = sp.user_id
+       WHERE sp.approval_status = 'pending'
+       ORDER BY sp.created_at`,
     )
-    .all() as ClientRow[];
+    .all() as ShopRow[];
 
-  if (rows.length === 0) {
-    await ctx.reply('👥 Клиентов пока нет.');
+  const approved = db
+    .prepare(
+      `SELECT sp.user_id, sp.store_name, sp.contact_full_name, sp.phone_primary,
+              sp.city, sp.approval_status, u.tg_id
+       FROM store_profiles sp JOIN users u ON u.id = sp.user_id
+       WHERE sp.approval_status = 'approved'
+       ORDER BY sp.created_at DESC LIMIT 20`,
+    )
+    .all() as ShopRow[];
+
+  if (pending.length === 0 && approved.length === 0) {
+    await ctx.reply('🛍 Магазинов пока нет.', {
+      reply_markup: { inline_keyboard: [[{ text: '◄ Назад', callback_data: 'admin:menu' }]] },
+    });
     return;
   }
 
-  const lines = rows.map(
-    (r, i) =>
-      `${i + 1}. <b>${r.store_name ?? '—'}</b>\n` +
-      `   👤 ${r.contact_full_name ?? '—'} | 📞 ${r.phone_primary ?? '—'} | 🏙 ${r.city ?? '—'}`,
-  );
+  const pendingButtons = pending.map((s) => [
+    { text: `✅ ${s.store_name ?? s.tg_id}`, callback_data: `admin:shop:approve:${s.user_id}` },
+    { text: '❌', callback_data: `admin:shop:reject:${s.user_id}` },
+  ]);
 
-  await ctx.reply(`👥 <b>Клиенты (последние 20)</b>\n\n${lines.join('\n\n')}`, {
-    parse_mode: 'HTML',
-  });
-}
+  const pendingLines = pending.length > 0
+    ? '🟡 <b>Ожидают одобрения:</b>\n' +
+      pending.map((s) =>
+        `  • <b>${s.store_name ?? '—'}</b> | 📞 ${s.phone_primary ?? '—'} | 🏙 ${s.city ?? '—'}`,
+      ).join('\n')
+    : '🟡 Нет заявок на рассмотрении.';
 
-// ---------------------------------------------------------------------------
-// admin:billing  — prompt for period
-// ---------------------------------------------------------------------------
-async function promptBilling(ctx: Context): Promise<void> {
-  await ctx.answerCbQuery();
-  const tgId = ctx.from?.id;
-  if (!tgId) return;
-  billingDrafts.add(tgId);
-  await ctx.reply(
-    '💰 <b>Биллинг</b>\n\nВведите период в формате <code>YYYY-MM</code> (например, <code>2026-03</code>):',
-    { parse_mode: 'HTML' },
-  );
-}
-
-type BillingRow = {
-  distributor_id: number;
-  distributor_name: string;
-  commission_percent: number;
-  turnover: number;
-};
-
-async function showBillingReport(
-  ctx: Context,
-  db: Database.Database,
-  period: string,
-): Promise<void> {
-  const rows = db
-    .prepare(
-      `SELECT d.id AS distributor_id, d.name AS distributor_name,
-              d.commission_percent,
-              COALESCE(SUM(o.total_amount), 0) AS turnover
-       FROM distributors d
-       LEFT JOIN orders o
-         ON o.distributor_id = d.id
-         AND o.billing_month = ?
-         AND o.status NOT IN ('cancelled', 'rejected')
-       GROUP BY d.id
-       ORDER BY d.name`,
-    )
-    .all(period) as BillingRow[];
-
-  if (rows.length === 0) {
-    await ctx.reply('Данных за этот период нет.');
-    return;
-  }
-
-  const lines = rows.map((r) => {
-    const commission = (r.turnover * r.commission_percent) / 100;
-    return (
-      `🏢 <b>${r.distributor_name}</b>\n` +
-      `   Оборот: ${r.turnover.toFixed(2)} сом | Комиссия: ${r.commission_percent}% = <b>${commission.toFixed(2)} сом</b>`
-    );
-  });
+  const approvedLines = approved.length > 0
+    ? '\n\n✅ <b>Зарегистрированные:</b>\n' +
+      approved.map((s) =>
+        `  • <b>${s.store_name ?? '—'}</b> | 📞 ${s.phone_primary ?? '—'} | 🏙 ${s.city ?? '—'}`,
+      ).join('\n')
+    : '';
 
   await ctx.reply(
-    `💰 <b>Отчёт за ${period}</b>\n\n${lines.join('\n\n')}`,
+    `🛍 <b>Магазины</b>\n\n${pendingLines}${approvedLines}`,
     {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
-          [{ text: '💾 Сохранить отчёт', callback_data: `admin:billing:save:${period}` }],
+          ...pendingButtons,
+          [{ text: '◄ Назад', callback_data: 'admin:menu' }],
         ],
       },
     },
   );
 }
 
-async function saveBillingReport(
-  ctx: Context,
-  db: Database.Database,
-  period: string,
-): Promise<void> {
+// ---------------------------------------------------------------------------
+// admin:managers
+// ---------------------------------------------------------------------------
+const STATUS_LABEL_MGR: Record<string, string> = {
+  pending:  '⏳ На рассмотрении',
+  approved: '✅ Одобрен',
+  rejected: '❌ Отклонён',
+};
+
+async function showManagers(ctx: Context, db: Database.Database): Promise<void> {
   await ctx.answerCbQuery();
 
-  const rows = db
-    .prepare(
-      `SELECT d.id AS distributor_id, d.commission_percent,
-              COALESCE(SUM(o.total_amount), 0) AS turnover
-       FROM distributors d
-       LEFT JOIN orders o
-         ON o.distributor_id = d.id
-         AND o.billing_month = ?
-         AND o.status NOT IN ('cancelled', 'rejected')
-       GROUP BY d.id`,
-    )
-    .all(period) as { distributor_id: number; commission_percent: number; turnover: number }[];
+  const pending  = new ManagersRepository(db).listPending();
+  const allMgrs  = db
+    .prepare("SELECT * FROM managers ORDER BY created_at DESC LIMIT 30")
+    .all() as Manager[];
 
-  const upsert = db.prepare(
-    `INSERT INTO billing_reports
-       (distributor_id, period_month, total_turnover, commission_percent, commission_amount, invoice_status, created_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', datetime('now'))
-     ON CONFLICT(distributor_id, period_month) DO UPDATE SET
-       total_turnover = excluded.total_turnover,
-       commission_percent = excluded.commission_percent,
-       commission_amount = excluded.commission_amount`,
+  if (allMgrs.length === 0) {
+    await ctx.reply('👤 Менеджеров пока нет.');
+    return;
+  }
+
+  const lines = allMgrs.map(
+    (m, i) =>
+      `${i + 1}. <b>${m.full_name ?? '—'}</b>\n` +
+      `   📞 ${m.phone ?? '—'} | 🆔 <code>${m.tg_id}</code>\n` +
+      `   ${STATUS_LABEL_MGR[m.status] ?? m.status}`,
   );
 
-  const saveAll = db.transaction(() => {
-    for (const r of rows) {
-      const commission = (r.turnover * r.commission_percent) / 100;
-      upsert.run(r.distributor_id, period, r.turnover, r.commission_percent, commission);
-    }
-  });
-  saveAll();
+  const approveButtons = pending.map((m) => [
+    { text: `✅ ${m.full_name ?? m.tg_id}`, callback_data: `admin:mgr:approve:${m.tg_id}` },
+    { text: '❌', callback_data: `admin:mgr:reject:${m.tg_id}` },
+  ]);
 
-  await ctx.reply(`✅ Отчёт за <b>${period}</b> сохранён.`, { parse_mode: 'HTML' });
+  await ctx.reply(
+    `👤 <b>Менеджеры</b>\n\n${lines.join('\n\n')}`,
+    {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          ...approveButtons,
+          [{ text: '◄ Назад', callback_data: 'admin:menu' }],
+        ],
+      },
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------
-// Text handler — called for all text messages to handle FSM steps
+// No active FSMs
 // ---------------------------------------------------------------------------
+export function isAdminFsmActive(_tgId: number): boolean {
+  return false;
+}
+
 export async function handleAdminText(
-  ctx: Context,
-  tgId: number,
-  text: string,
-  db: Database.Database,
+  _ctx: Context,
+  _tgId: number,
+  _text: string,
+  _db: Database.Database,
 ): Promise<boolean> {
-  // Billing period input
-  if (billingDrafts.has(tgId)) {
-    billingDrafts.delete(tgId);
-    if (!/^\d{4}-\d{2}$/.test(text.trim())) {
-      await ctx.reply('⚠️ Неверный формат. Введите период как YYYY-MM, например 2026-03.');
-      billingDrafts.add(tgId);
-      return true;
-    }
-    await showBillingReport(ctx, db, text.trim());
-    return true;
-  }
-
-  // Add distributor FSM
-  const draft = addDistributorDrafts.get(tgId);
-  if (!draft) return false;
-
-  if (draft.step === 'name') {
-    const name = text.trim();
-    if (!name) {
-      await ctx.reply('⚠️ Название не может быть пустым. Введите название дистрибьютора:');
-      return true;
-    }
-    addDistributorDrafts.set(tgId, { step: 'commission', name });
-    await ctx.reply('Введите процент комиссии (например, 5.5):');
-    return true;
-  }
-
-  if (draft.step === 'commission') {
-    const val = parseFloat(text.trim());
-    if (isNaN(val) || val < 0 || val > 100) {
-      await ctx.reply('⚠️ Введите корректный процент от 0 до 100:');
-      return true;
-    }
-    addDistributorDrafts.set(tgId, { ...draft, step: 'chat_id', commission: val });
-    await ctx.reply('Введите Telegram chat_id для уведомлений (или отправьте — чтобы пропустить):');
-    return true;
-  }
-
-  if (draft.step === 'chat_id') {
-    const chatId = text.trim() === '—' ? null : text.trim();
-    db.prepare(
-      `INSERT INTO distributors (name, commission_percent, admin_chat_id, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, 1, datetime('now'), datetime('now'))`,
-    ).run(draft.name!, draft.commission!, chatId);
-    addDistributorDrafts.delete(tgId);
-    await ctx.reply(
-      `✅ Дистрибьютор <b>${draft.name}</b> добавлен.`,
-      { parse_mode: 'HTML', reply_markup: adminMenuKeyboard },
-    );
-    return true;
-  }
-
   return false;
 }
 
@@ -470,23 +327,69 @@ export async function handleAdminCallback(
   ctx: Context,
   data: string,
   db: Database.Database,
+  bot: Telegraf,
 ): Promise<void> {
   if (!isAdmin(ctx)) {
     await ctx.answerCbQuery('⛔ Доступ запрещён.');
     return;
   }
 
-  const tgId = ctx.from?.id;
-  if (!tgId) return;
-
-  if (data === 'admin:distributors') {
-    await showDistributors(ctx, db);
+  if (data === 'admin:menu') {
+    await ctx.answerCbQuery();
+    await ctx.reply('🔧 <b>Панель администратора</b>\n\nВыберите раздел:', {
+      parse_mode: 'HTML',
+      reply_markup: adminMenuKeyboard,
+    });
     return;
   }
 
-  if (data === 'admin:catalog') {
+  if (data === 'admin:catalog' || data === 'admin:catalog:add') {
     await ctx.answerCbQuery();
-    await ctx.reply('📦 Управление каталогом — раздел в разработке.');
+
+    if (data === 'admin:catalog:add') {
+      await ctx.reply('🔧 Добавление категорий — в разработке.');
+      return;
+    }
+
+    type CatCount = { id: number; name: string; product_count: number };
+    const cats = db.prepare(
+      `SELECT c.id, c.name, COUNT(p.id) AS product_count
+       FROM categories c
+       LEFT JOIN products p ON p.category_id = c.id AND p.is_active = 1
+       WHERE c.is_active = 1
+       GROUP BY c.id
+       ORDER BY c.sort_order, c.name`,
+    ).all() as CatCount[];
+
+    if (cats.length === 0) {
+      await ctx.reply('📦 Каталог пуст.', {
+        reply_markup: { inline_keyboard: [
+          [{ text: '➕ Добавить категорию', callback_data: 'admin:catalog:add' }],
+          [{ text: '◄ Назад', callback_data: 'admin:menu' }],
+        ]},
+      });
+      return;
+    }
+
+    const lines = cats.map((c) => `  • <b>${c.name}</b> — ${c.product_count} товаров`).join('\n');
+    await ctx.reply(`📦 <b>Каталог</b>\n\n${lines}`, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [
+        [{ text: '➕ Добавить категорию', callback_data: 'admin:catalog:add' }],
+        [{ text: '◄ Назад', callback_data: 'admin:menu' }],
+      ]},
+    });
+    return;
+  }
+
+  if (data === 'admin:export') {
+    await ctx.answerCbQuery();
+    const filePath = path.resolve(process.cwd(), 'data', 'orders.xlsx');
+    if (!fs.existsSync(filePath)) {
+      await ctx.reply('📭 Файл экспорта пока пуст — заказов ещё не было.');
+      return;
+    }
+    await ctx.replyWithDocument({ source: filePath, filename: 'orders.xlsx' });
     return;
   }
 
@@ -502,48 +405,91 @@ export async function handleAdminCallback(
     return;
   }
 
-  if (data === 'admin:clients') {
-    await showClients(ctx, db);
+  if (data === 'admin:managers') {
+    await showManagers(ctx, db);
     return;
   }
 
-  if (data === 'admin:billing') {
-    await promptBilling(ctx);
+  if (data === 'admin:shops') {
+    await showShops(ctx, db);
     return;
   }
 
-  if (data.startsWith('admin:billing:save:')) {
-    const period = data.slice('admin:billing:save:'.length);
-    await saveBillingReport(ctx, db, period);
-    return;
-  }
-
-  if (data === 'admin:dist:add') {
+  // admin:mgr:approve:<tgId>
+  if (data.startsWith('admin:mgr:approve:')) {
     await ctx.answerCbQuery();
-    addDistributorDrafts.set(tgId, { step: 'name' });
-    await ctx.reply('➕ <b>Добавление дистрибьютора</b>\n\nВведите название:', {
-      parse_mode: 'HTML',
-    });
+    const targetTgId = data.slice('admin:mgr:approve:'.length);
+    new ManagersRepository(db).setStatus(targetTgId, 'approved');
+    db.prepare("UPDATE users SET role = 'manager' WHERE tg_id = ?").run(targetTgId);
+    try {
+      await bot.telegram.sendMessage(
+        targetTgId,
+        '✅ <b>Ваша заявка одобрена!</b>\n\nТеперь вы будете получать уведомления о новых заказах.\n\nНажмите /start для начала работы.',
+        { parse_mode: 'HTML' },
+      );
+    } catch { /* user may have blocked the bot */ }
+    await ctx.editMessageText(`✅ Менеджер ${targetTgId} одобрен.`);
     return;
   }
 
-  if (data.startsWith('admin:dist:toggle:')) {
+  // admin:mgr:reject:<tgId>
+  if (data.startsWith('admin:mgr:reject:')) {
     await ctx.answerCbQuery();
-    const distId = parseInt(data.slice('admin:dist:toggle:'.length), 10);
-    const dist = new DistributorsRepository(db).findById(distId);
-    if (!dist) { await ctx.reply('❌ Дистрибьютор не найден.'); return; }
-    const newActive = dist.is_active ? 0 : 1;
-    db.prepare('UPDATE distributors SET is_active = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newActive, distId);
-    await ctx.reply(
-      `${newActive ? '🟢 Активирован' : '🔴 Деактивирован'}: <b>${dist.name}</b>`,
-      { parse_mode: 'HTML' },
-    );
+    const targetTgId = data.slice('admin:mgr:reject:'.length);
+    new ManagersRepository(db).setStatus(targetTgId, 'rejected');
+    try {
+      await bot.telegram.sendMessage(
+        targetTgId,
+        '❌ Ваша заявка отклонена.\n\nОбратитесь в поддержку если считаете это ошибкой.',
+        { parse_mode: 'HTML' },
+      );
+    } catch { /* user may have blocked the bot */ }
+    await ctx.editMessageText(`❌ Менеджер ${targetTgId} отклонён.`);
     return;
   }
 
-  if (data.startsWith('admin:dist:edit:')) {
+  // admin:shop:approve:<userId>
+  if (data.startsWith('admin:shop:approve:')) {
     await ctx.answerCbQuery();
-    await ctx.reply('✏️ Редактирование дистрибьютора — раздел в разработке.');
+    const userId = parseInt(data.slice('admin:shop:approve:'.length), 10);
+    db.prepare(
+      "UPDATE store_profiles SET registration_complete=1, approval_status='approved', updated_at=datetime('now') WHERE user_id=?",
+    ).run(userId);
+    const user = db.prepare('SELECT tg_id FROM users WHERE id = ?').get(userId) as { tg_id: string } | undefined;
+    if (user) {
+      try {
+        await bot.telegram.sendMessage(
+          user.tg_id,
+          '✅ <b>Ваш магазин одобрен!</b>\n\nНажмите /start для начала работы.',
+          { parse_mode: 'HTML' },
+        );
+      } catch { /* user may have blocked the bot */ }
+    }
+    await ctx.editMessageText(`✅ Магазин (user_id=${userId}) одобрен.`);
     return;
   }
+
+  // admin:shop:reject:<userId>
+  if (data.startsWith('admin:shop:reject:')) {
+    await ctx.answerCbQuery();
+    const userId = parseInt(data.slice('admin:shop:reject:'.length), 10);
+    db.prepare(
+      "UPDATE store_profiles SET approval_status='rejected', updated_at=datetime('now') WHERE user_id=?",
+    ).run(userId);
+    const user = db.prepare('SELECT tg_id FROM users WHERE id = ?').get(userId) as { tg_id: string } | undefined;
+    if (user) {
+      try {
+        await bot.telegram.sendMessage(
+          user.tg_id,
+          `❌ Ваша заявка отклонена.\n\nОбратитесь в поддержку: ${config.SUPPORT_CONTACT ?? '@support'}`,
+          { parse_mode: 'HTML' },
+        );
+      } catch { /* user may have blocked the bot */ }
+    }
+    await ctx.editMessageText(`❌ Магазин (user_id=${userId}) отклонён.`);
+    return;
+  }
+
+  await ctx.answerCbQuery();
 }
+

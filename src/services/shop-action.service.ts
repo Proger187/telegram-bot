@@ -7,15 +7,14 @@ import { createLogger } from '../utils/logger';
 const log = createLogger('shop-action');
 
 // ---------------------------------------------------------------------------
-// Local types matching the v2 orders schema
+// Local types matching the orders schema
 // ---------------------------------------------------------------------------
 
 type OrderV2Row = {
   id: number;
   order_number: string;
   store_profile_id: number;
-  distributor_id: number;
-  delivery_address_id: number | null;
+  address_id: number | null;
   status: string;
   total_amount: number;
   customer_comment: string | null;
@@ -67,22 +66,15 @@ export class ShopActionService {
   // --------------------------------------------------------------------------
 
   /**
-   * Returns true if the sender is:
-   *  - An active distributor_manager for the order's distributor, OR
-   *  - The configured admin (ADMIN_TG_ID).
+   * Returns true if the sender is an approved manager or the configured admin.
    */
-  isAuthorised(distributorId: number, senderTgId: number): boolean {
-    const manager = this.db
-      .prepare(
-        `SELECT id FROM distributor_managers
-         WHERE distributor_id = ? AND tg_id = ? AND is_active = 1 LIMIT 1`,
-      )
-      .get(distributorId, String(senderTgId));
-    if (manager) return true;
-
+  isAuthorised(senderTgId: number): boolean {
     if (config.ADMIN_TG_ID && String(senderTgId) === config.ADMIN_TG_ID) return true;
 
-    return false;
+    const manager = this.db
+      .prepare(`SELECT id FROM managers WHERE tg_id = ? AND status = 'approved' LIMIT 1`)
+      .get(String(senderTgId));
+    return manager != null;
   }
 
   // --------------------------------------------------------------------------
@@ -97,8 +89,8 @@ export class ShopActionService {
   ): Promise<ShopActionResult> {
     const order = this.db
       .prepare(
-        `SELECT id, order_number, store_profile_id, distributor_id,
-                delivery_address_id, status, total_amount, customer_comment,
+        `SELECT id, order_number, store_profile_id, address_id,
+                status, total_amount, customer_comment,
                 created_at, updated_at
          FROM orders WHERE id = ? LIMIT 1`,
       )
@@ -106,7 +98,7 @@ export class ShopActionService {
 
     if (!order) throw new Error(`Заказ #${orderId} не найден.`);
 
-    if (!this.isAuthorised(order.distributor_id, senderTgId)) {
+    if (!this.isAuthorised(senderTgId)) {
       throw new Error('У вас нет прав для управления этим заказом.');
     }
 

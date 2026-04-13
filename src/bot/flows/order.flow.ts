@@ -24,38 +24,32 @@ export function isFlowCallback(data: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Start the order flow: show distributor selection screen
+// Start the order flow: show category selection screen
 // ---------------------------------------------------------------------------
 export async function startOrderFlow(ctx: Context, db: Database.Database): Promise<void> {
   const tgId = ctx.from?.id;
   if (!tgId) return;
 
-  const catalog = new CatalogService(db);
-  const distributors = catalog.getDistributors();
+  setDraft(tgId, { step: 'select_category' });
 
-  if (distributors.length === 0) {
-    await ctx.reply(
-      '\uD83D\uDE14 \u0412 \u0434\u0430\u043d\u043d\u044b\u0439 \u043c\u043e\u043c\u0435\u043d\u0442 \u043d\u0435\u0442 \u0434\u043e\u0441\u0442\u0443\u043f\u043d\u044b\u0445 \u0434\u0438\u0441\u0442\u0440\u0438\u0431\u044c\u044e\u0442\u043e\u0440\u043e\u0432. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 \u043f\u043e\u0437\u0436\u0435.',
-    );
+  const catalog = new CatalogService(db);
+  const categories = catalog.getCategories();
+
+  if (categories.length === 0) {
+    await ctx.reply('\uD83D\uDE14 \u041a\u0430\u0442\u0430\u043b\u043e\u0433 \u043f\u043e\u043a\u0430 \u043f\u0443\u0441\u0442. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 \u043f\u043e\u0437\u0436\u0435.');
     return;
   }
 
-  setDraft(tgId, { step: 'select_distributor' });
+  const keyboard = {
+    inline_keyboard: categories.map((c) => [
+      { text: c.name, callback_data: `cat:${c.id}` },
+    ]),
+  };
 
-  await ctx.reply(
-    '\uD83C\uDFE2 <b>\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0434\u0438\u0441\u0442\u0440\u0438\u0431\u044c\u044e\u0442\u043e\u0440\u0430:</b>',
-    {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          ...distributors.map((d) => [
-            { text: `\uD83C\uDFE2 ${d.name}`, callback_data: `dist:${d.id}` },
-          ]),
-          [{ text: '\u274C \u041e\u0442\u043c\u0435\u043d\u0430', callback_data: 'of:cancel' }],
-        ],
-      },
-    },
-  );
+  await ctx.reply('\uD83D\uDCC1 <b>\u041a\u0430\u0442\u0430\u043b\u043e\u0433</b>\n\n\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043a\u0430\u0442\u0435\u0433\u043e\u0440\u0438\u044e:', {
+    parse_mode: 'HTML',
+    reply_markup: keyboard,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -83,7 +77,7 @@ export async function handleFlowCallback(
     return true;
   }
 
-  // --- Back to distributor list ---
+  // --- Back to category list (re-runs startOrderFlow) ---
   if (data === `${CB_FLOW}:start`) {
     clearDraft(tgId);
     await ctx.answerCbQuery();

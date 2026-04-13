@@ -11,7 +11,6 @@ export type CartItemWithProduct = {
   unit_price: number;
   min_order_qty: number;
   stock_status: 'in_stock' | 'on_order' | 'out_of_stock';
-  distributor_id: number;
 };
 
 export class CartRepository {
@@ -46,8 +45,7 @@ export class CartRepository {
                 p.name  AS product_name,
                 p.unit_price,
                 p.min_order_qty,
-                p.stock_status,
-                p.distributor_id
+                p.stock_status
          FROM cart_items ci
          JOIN products p ON p.id = ci.product_id
          WHERE ci.user_id = ?

@@ -11,8 +11,6 @@ export type RegistrationStep =
   | 'reg_store_type'
   | 'reg_city'
   | 'reg_address_1'
-  | 'reg_payment_type'
-  | 'reg_delivery_time'
   | 'reg_delivery_comment'
   | 'reg_done';
 
@@ -26,8 +24,6 @@ export type RegistrationDraft = {
   store_type?: string;
   city?: string;
   address_1?: string;
-  payment_type?: string;
-  delivery_time?: string;
   delivery_comment?: string;
 };
 

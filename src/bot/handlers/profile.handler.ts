@@ -67,10 +67,8 @@ function formatProfile(p: StoreProfileEntity): string {
     `📞 Основной телефон: ${escapeHtml(p.phone_primary)}`,
     `📞 Доп. телефон: ${escapeHtml(p.phone_secondary)}`,
     `🏪 Название магазина: <b>${escapeHtml(p.store_name)}</b>`,
-    `📄 Юр. название: ${escapeHtml(p.legal_name)}`,
     `🏬 Тип магазина: ${escapeHtml(p.store_type ? (STORE_TYPE_LABELS[p.store_type] ?? p.store_type) : null)}`,
     `🏙 Город: ${escapeHtml(p.city)}`,
-    `💳 Оплата: ${escapeHtml(p.payment_type ? (PAYMENT_LABELS[p.payment_type] ?? p.payment_type) : null)}`,
     `⏰ Время доставки: ${escapeHtml(p.preferred_delivery_time ? (DELIVERY_TIME_LABELS[p.preferred_delivery_time] ?? p.preferred_delivery_time) : null)}`,
     `💬 Комм. к доставке: ${escapeHtml(p.delivery_comment)}`,
   ];

@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import { FavoritesRepository } from '../../db/repositories/favorites.repository';
 import { UsersRepository } from '../../db/repositories/users.repository';
 import { CatalogService } from '../../services/catalog.service';
-import { formatProductCard } from './catalog.callbacks';
+import { formatProductCard, inputPhoto } from './catalog.callbacks';
 
 // ---------------------------------------------------------------------------
 // Callback helpers
@@ -85,7 +85,7 @@ export async function handleFavorites(
     const product = catalog.getProductById(fav.product_id);
     if (!product) continue;
 
-    const cardText = formatProductCard(product, undefined, undefined);
+    const cardText = formatProductCard(product, undefined);
     const keyboard = {
       inline_keyboard: [
         [
@@ -97,7 +97,7 @@ export async function handleFavorites(
 
     if (product.image_url) {
       try {
-        await ctx.replyWithPhoto(product.image_url, {
+        await ctx.replyWithPhoto(inputPhoto(product.image_url), {
           caption: cardText,
           parse_mode: 'HTML',
           reply_markup: keyboard,

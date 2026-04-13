@@ -10,7 +10,7 @@ import {
 } from './commands';
 import { handleShopAction, isShopActionCallback } from './shop.actions';
 import { handleMyOrdersCallback, isMyOrdersCallback } from './myorders';
-import { isRoleCallback, handleRoleCallback } from './role.handler';
+import { isRoleCallback, handleRoleCallback, isManagerFsmActive, handleManagerFsmText } from './role.handler';
 import {
   isRegistrationCallback,
   handleRegistrationCallback,
@@ -29,7 +29,6 @@ import { isFavoriteCallback, handleFavoriteCallback, handleFavorites } from './f
 import {
   isAdminCallback,
   isAdminFsmActive,
-  isBillingInputActive,
   handleAdminCallback,
   handleAdminCommand,
   handleAdminText,
@@ -81,8 +80,11 @@ export function registerBaseHandlers(
     const text = ctx.message.text;
     if (text.startsWith('/')) return;
     const tgIdText = ctx.from.id;
-    if (isAdminFsmActive(tgIdText) || isBillingInputActive(tgIdText)) {
+    if (isAdminFsmActive(tgIdText)) {
       if (await handleAdminText(ctx, tgIdText, text, db)) return;
+    }
+    if (isManagerFsmActive(tgIdText)) {
+      if (await handleManagerFsmText(ctx, tgIdText, text, db, bot)) return;
     }
     if (text === '⭐ Избранное') {
       await safeHandle(ctx, 'favorites', () => handleFavorites(ctx, db));
@@ -118,7 +120,7 @@ ${contact}`,
     if (isAddAddrActive(ctx.from.id)) {
       if (await handleProfileText(ctx, ctx.from.id, text, db)) return;
     }
-    if (await handleRegistrationText(ctx, ctx.from.id, text, db)) return;
+    if (await handleRegistrationText(ctx, ctx.from.id, text, db, bot)) return;
     await safeHandle(ctx, 'text', () => handleFlowText(bot, ctx, text, db));
   });
 
@@ -132,12 +134,12 @@ ${contact}`,
     await safeHandle(ctx, `cb:${data.slice(0, 20)}`, async () => {
       // 0. Выбор роли (role:*)
       if (isRoleCallback(data)) {
-        await handleRoleCallback(ctx, data, db);
+        await handleRoleCallback(ctx, data, db, bot);
         return;
       }
 
       // 0b. Шаги регистрации магазина (reg:*)
-      if (await handleRegistrationCallback(ctx, data, db)) return;
+      if (await handleRegistrationCallback(ctx, data, db, bot)) return;
 
       // 0c. Профиль и адреса (profile:*)
       if (isProfileCallback(data)) {
@@ -174,7 +176,7 @@ ${contact}`,
 
       // 5. Детали заказа (mo:<id>)
       if (isMyOrdersCallback(data)) {
-        await handleMyOrdersCallback(ctx, data, db);
+        await handleMyOrdersCallback(ctx, data, db, bot);
         return;
       }
 
@@ -186,7 +188,7 @@ ${contact}`,
 
       // 7. Панель администратора (admin:*)
       if (isAdminCallback(data)) {
-        await handleAdminCallback(ctx, data, db);
+        await handleAdminCallback(ctx, data, db, bot);
       }
     });
   });

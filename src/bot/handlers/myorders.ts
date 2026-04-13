@@ -1,9 +1,10 @@
-﻿import { Context } from 'telegraf';
+﻿import { Context, Telegraf } from 'telegraf';
 import type { InlineKeyboardMarkup } from 'telegraf/types';
 import Database from 'better-sqlite3';
 import { UsersRepository } from '../../db/repositories/users.repository';
 import { StoreProfilesRepository } from '../../db/repositories/store-profiles.repository';
 import { CartRepository } from '../../db/repositories/cart.repository';
+import { notifyManagersOrderCancelled } from '../../services/notifications.service';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -31,7 +32,6 @@ type OrderListRow = {
   status: string;
   total_amount: number;
   created_at: string;
-  distributor_name: string;
 };
 
 type OrderDetailRow = {
@@ -42,8 +42,8 @@ type OrderDetailRow = {
   customer_comment: string | null;
   created_at: string;
   updated_at: string;
-  distributor_name: string;
   delivery_address: string | null;
+  cancel_deadline: string | null;
 };
 
 type OrderItemRow = {
@@ -61,7 +61,12 @@ type OrderItemRow = {
 // ---------------------------------------------------------------------------
 
 export function isMyOrdersCallback(data: string): boolean {
-  return data.startsWith('mo:') || data.startsWith('order:repeat:');
+  return (
+    data.startsWith('mo:') ||
+    data.startsWith('order:repeat:') ||
+    data.startsWith('order:cancel:') ||
+    data === 'order:list'
+  );
 }
 
 function encodeDetail(orderId: number): string {
@@ -103,10 +108,8 @@ export async function handleMyOrders(ctx: Context, db: Database.Database): Promi
 
   const orders = db
     .prepare(
-      `SELECT o.id, o.order_number, o.status, o.total_amount, o.created_at,
-              d.name AS distributor_name
+      `SELECT o.id, o.order_number, o.status, o.total_amount, o.created_at
        FROM orders o
-       JOIN distributors d ON d.id = o.distributor_id
        WHERE o.store_profile_id = ?
        ORDER BY o.created_at DESC
        LIMIT ${ORDERS_LIMIT}`,
@@ -125,7 +128,7 @@ export async function handleMyOrders(ctx: Context, db: Database.Database): Promi
     const statusLabel = STATUS_LABELS[o.status] ?? o.status;
     const date = o.created_at.slice(0, 10);
     lines.push(
-      `<b>#${escapeHtml(o.order_number)}</b> \u00b7 ${escapeHtml(o.distributor_name)} \u00b7 ${statusLabel} \u00b7 ${o.total_amount.toFixed(2)} \u0441\u043e\u043c \u00b7 ${date}`,
+      `<b>#${escapeHtml(o.order_number)}</b> \u00b7 ${statusLabel} \u00b7 ${o.total_amount.toFixed(2)} \u0441\u043e\u043c \u00b7 ${date}`,
     );
   }
 
@@ -149,7 +152,20 @@ export async function handleMyOrdersCallback(
   ctx: Context,
   data: string,
   db: Database.Database,
+  bot: Telegraf,
 ): Promise<boolean> {
+  // Back to order list
+  if (data === 'order:list') {
+    await ctx.answerCbQuery();
+    await handleMyOrders(ctx, db);
+    return true;
+  }
+
+  // Cancel order
+  if (data.startsWith('order:cancel:')) {
+    return handleCancelOrder(ctx, data, db, bot);
+  }
+
   // Detail view
   const detailId = decodeDetail(data);
   if (detailId !== null) {
@@ -193,11 +209,10 @@ async function showOrderDetail(
     .prepare(
       `SELECT o.id, o.order_number, o.status, o.total_amount,
               o.customer_comment, o.created_at, o.updated_at,
-              d.name AS distributor_name,
+              o.cancel_deadline,
               sa.address AS delivery_address
        FROM orders o
-       JOIN distributors d ON d.id = o.distributor_id
-       LEFT JOIN store_addresses sa ON sa.id = o.delivery_address_id
+       LEFT JOIN store_addresses sa ON sa.id = o.address_id
        WHERE o.id = ? AND o.store_profile_id = ?
        LIMIT 1`,
     )
@@ -224,7 +239,6 @@ async function showOrderDetail(
   const lines: string[] = [
     `\ud83e\uddfe <b>\u0417\u0430\u043a\u0430\u0437 #${escapeHtml(order.order_number)}</b>`,
     ``,
-    `\ud83c\udfe2 <b>\u0414\u0438\u0441\u0442\u0440\u0438\u0431\u044c\u044e\u0442\u043e\u0440:</b> ${escapeHtml(order.distributor_name)}`,
     `\ud83d\udccb <b>\u0421\u0442\u0430\u0442\u0443\u0441:</b> ${statusLabel}`,
     `\ud83d\udccd <b>\u0410\u0434\u0440\u0435\u0441:</b> ${escapeHtml(order.delivery_address) || '\u2014'}`,
     `\ud83d\udcac <b>\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439:</b> ${escapeHtml(order.customer_comment) || '\u2014'}`,
@@ -241,15 +255,93 @@ async function showOrderDetail(
 
   lines.push(``, `\ud83d\udcb0 <b>\u0418\u0442\u043e\u0433\u043e: ${order.total_amount.toFixed(2)} \u0441\u043e\u043c</b>`);
 
+  const now = new Date();
+  const deadline = order.cancel_deadline ? new Date(order.cancel_deadline) : null;
+  const canCancel =
+    deadline !== null &&
+    now < deadline &&
+    (order.status === 'new' || order.status === 'accepted');
+
   await ctx.reply(lines.join('\n'), {
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [
+        ...(canCancel
+          ? [[{ text: '\u274c \u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c \u0437\u0430\u043a\u0430\u0437', callback_data: `order:cancel:${order.id}` }]]
+          : []),
         [{ text: '\ud83d\udd04 \u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u044c \u0437\u0430\u043a\u0430\u0437', callback_data: `order:repeat:${order.id}` }],
-        [{ text: '\u2190 \u041c\u043e\u0438 \u0437\u0430\u043a\u0430\u0437\u044b', callback_data: 'menu:myorders' }],
+        [{ text: '\u25c4 \u041d\u0430\u0437\u0430\u0434', callback_data: 'order:list' }],
       ],
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Cancel order
+// ---------------------------------------------------------------------------
+
+async function handleCancelOrder(
+  ctx: Context,
+  data: string,
+  db: Database.Database,
+  bot: Telegraf,
+): Promise<boolean> {
+  await ctx.answerCbQuery();
+  const tgId = ctx.from?.id;
+  if (!tgId) return true;
+
+  const orderId = parseInt(data.slice('order:cancel:'.length), 10);
+  if (isNaN(orderId)) return true;
+
+  type FullOrderRow = {
+    id: number;
+    order_number: string;
+    status: string;
+    store_profile_id: number;
+    cancel_deadline: string | null;
+  };
+
+  const order = db
+    .prepare('SELECT id, order_number, status, store_profile_id, cancel_deadline FROM orders WHERE id = ?')
+    .get(orderId) as FullOrderRow | undefined;
+
+  if (!order) {
+    await ctx.reply('\u274c \u0417\u0430\u043a\u0430\u0437 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d.');
+    return true;
+  }
+
+  // Ownership check
+  const user = new UsersRepository(db).findByTgId(tgId);
+  const profile = user
+    ? (db.prepare('SELECT id FROM store_profiles WHERE user_id = ?').get(user.id) as { id: number } | undefined)
+    : undefined;
+  if (!profile || order.store_profile_id !== profile.id) {
+    await ctx.reply('\u274c \u041d\u0435\u0442 \u0434\u043e\u0441\u0442\u0443\u043f\u0430 \u043a \u044d\u0442\u043e\u043c\u0443 \u0437\u0430\u043a\u0430\u0437\u0443.');
+    return true;
+  }
+
+  // Deadline check
+  const now = new Date();
+  const deadline = order.cancel_deadline ? new Date(order.cancel_deadline) : null;
+  if (!deadline || now >= deadline) {
+    await ctx.reply('\u23f0 \u0412\u0440\u0435\u043c\u044f \u0434\u043b\u044f \u043e\u0442\u043c\u0435\u043d\u044b \u0438\u0441\u0442\u0435\u043a\u043b\u043e (15 \u043c\u0438\u043d\u0443\u0442 \u0441 \u043c\u043e\u043c\u0435\u043d\u0442\u0430 \u043e\u0444\u043e\u0440\u043c\u043b\u0435\u043d\u0438\u044f).');
+    return true;
+  }
+
+  if (order.status === 'cancelled') {
+    await ctx.reply('\u2139\ufe0f \u0417\u0430\u043a\u0430\u0437 \u0443\u0436\u0435 \u043e\u0442\u043c\u0435\u043d\u0451\u043d.');
+    return true;
+  }
+
+  db.prepare(`UPDATE orders SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?`).run(orderId);
+
+  void notifyManagersOrderCancelled(bot, order.order_number, db);
+
+  await ctx.reply(
+    `\u2705 \u0417\u0430\u043a\u0430\u0437 <b>${escapeHtml(order.order_number)}</b> \u043e\u0442\u043c\u0435\u043d\u0451\u043d.`,
+    { parse_mode: 'HTML' },
+  );
+  return true;
 }
 
 // ---------------------------------------------------------------------------

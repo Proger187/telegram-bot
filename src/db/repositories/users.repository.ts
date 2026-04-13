@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-export type UserRole = 'shop_owner' | 'distributor_manager' | 'admin';
+export type UserRole = 'shop_owner' | 'manager' | 'admin';
 
 export type UserEntity = {
   id: number;

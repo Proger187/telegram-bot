@@ -4,14 +4,12 @@ import { CartRepository } from '../../db/repositories/cart.repository';
 import { UsersRepository } from '../../db/repositories/users.repository';
 import { StoreProfilesRepository } from '../../db/repositories/store-profiles.repository';
 import { StoreAddressesRepository, StoreAddressEntity } from '../../db/repositories/store-addresses.repository';
-import { DistributorsRepository } from '../../db/repositories/distributors.repository';
-import { OrdersService, CreateOrderV2Input } from '../../services/orders.service';
+import { OrdersService } from '../../services/orders.service';
 import {
-  notifyDistributorManagers,
-  notifyAdmin,
+  notifyManagers,
   notifyBuyer,
-  OrderV2Notification,
 } from '../../services/notifications.service';
+import { appendOrderToSheet } from '../../services/google-sheets.service';
 import { getShopMainKeyboard } from '../keyboards/shop-main';
 import { FavoritesRepository } from '../../db/repositories/favorites.repository';
 import { createLogger } from '../../utils/logger';
@@ -304,7 +302,7 @@ export async function handleCheckoutCallback(
 }
 
 // ---------------------------------------------------------------------------
-// Create orders (one per distributor) and notify
+// Create order and notify
 // ---------------------------------------------------------------------------
 async function processConfirm(
   bot: Telegraf<Context>,
@@ -317,17 +315,16 @@ async function processConfirm(
 
   const usersRepo = new UsersRepository(db);
   const profilesRepo = new StoreProfilesRepository(db);
-  const distributorsRepo = new DistributorsRepository(db);
   const cartRepo = new CartRepository(db);
 
   const user = usersRepo.findByTgId(tgId);
-  if (!user) { await ctx.reply(' Пользователь не найден.'); return; }
+  if (!user) { await ctx.reply('❌ Пользователь не найден.'); return; }
 
   const profile = profilesRepo.findByUserId(user.id);
-  if (!profile) { await ctx.reply(' Профиль не найден.'); return; }
+  if (!profile) { await ctx.reply('❌ Профиль не найден.'); return; }
 
   const allCartItems = cartRepo.getItems(user.id);
-  if (allCartItems.length === 0) { await ctx.reply(' Корзина пуста.'); return; }
+  if (allCartItems.length === 0) { await ctx.reply('🛒 Корзина пуста.'); return; }
 
   // Filter out items that are no longer available
   const outOfStock = allCartItems.filter((item) => item.stock_status === 'out_of_stock');
@@ -335,9 +332,7 @@ async function processConfirm(
 
   if (outOfStock.length > 0) {
     const names = outOfStock.map((i) => i.product_name).join('\n• ');
-    await ctx.reply(
-      `⚠️ Следующие товары недоступны и исключены из заказа:\n• ${names}`,
-    );
+    await ctx.reply(`⚠️ Следующие товары недоступны и исключены из заказа:\n• ${names}`);
   }
 
   if (cartItems.length === 0) {
@@ -345,79 +340,68 @@ async function processConfirm(
     return;
   }
 
-  // Group cart items by distributor
-  const byDistributor = new Map<number, typeof cartItems>();
-  for (const item of cartItems) {
-    const bucket = byDistributor.get(item.distributor_id) ?? [];
-    bucket.push(item);
-    byDistributor.set(item.distributor_id, bucket);
-  }
-
   const ordersService = new OrdersService(db);
-  const results: Array<{ orderNumber: string; distributorName: string; total: number }> = [];
 
   try {
-    for (const [distributorId, distItems] of byDistributor.entries()) {
-      const input: CreateOrderV2Input = {
-        storeProfileId: profile.id,
-        distributorId,
-        deliveryAddressId: draft.addressId,
-        customerComment: draft.comment,
-        items: distItems.map((ci) => ({
-          productId: ci.product_id,
-          qty: ci.qty,
-          unitPrice: ci.unit_price,
-        })),
-      };
+    const mappedItems = cartItems.map((ci) => ({
+      product_id: ci.product_id,
+      qty: ci.qty,
+      unit_price: ci.unit_price,
+    }));
 
-      const result = ordersService.createOrder(input);
+    const result = ordersService.createOrder(
+      profile.id,
+      draft.addressId,
+      mappedItems,
+      draft.comment,
+    );
 
-      const distributor = distributorsRepo.findById(distributorId);
-      results.push({
-        orderNumber: result.orderNumber,
-        distributorName: distributor?.name ?? `Дистрибьютор #${distributorId}`,
-        total: result.totalAmount,
-      });
-
-      const notification: OrderV2Notification = {
-        orderId: result.orderId,
-        orderNumber: result.orderNumber,
-        totalAmount: result.totalAmount,
-        distributorId: result.distributorId,
-        customerComment: input.customerComment,
-        deliveryAddressId: input.deliveryAddressId,
-      };
-
-      // Fire-and-forget notifications — errors are logged inside each function
-      void notifyDistributorManagers(bot, distributorId, notification, distItems, profile, db);
-      void notifyAdmin(bot, notification, profile, db);
-      void notifyBuyer(bot, notification, distributor!, user.tg_id);
-    }
-
-    // Clear cart after all orders created
+    // Clear cart after order created
     cartRepo.clearCart(user.id);
 
-    // Confirm to buyer
-    const lines = [' <b>Заказы оформлены!</b>\n'];
-    for (const r of results) {
-      lines.push(
-        ` <b>${r.orderNumber}</b>\n` +
-        ` ${escapeHtml(r.distributorName)}\n` +
-        ` ${r.total.toFixed(2)} сом\n` +
-        ` Статус:  Передан дистрибьютору`,
-      );
-    }
-    lines.push('\nМы уведомим вас об изменении статуса.');
+    // Build product summary for managers notification
+    const productSummary = cartItems
+      .map((i) => `${i.product_name} × ${i.qty}`)
+      .join(', ');
+
+    // Fire-and-forget notifications
+    void notifyManagers(
+      bot,
+      { id: result.orderId, orderNumber: result.orderNumber, totalAmount: result.totalAmount },
+      profile,
+      productSummary,
+      db,
+    );
+    void notifyBuyer(bot, result, user.tg_id);
+
+    // Fire-and-forget Google Sheets sync
+    void appendOrderToSheet({
+      orderNumber: result.orderNumber,
+      createdAt:   new Date().toISOString().slice(0, 16).replace('T', ' '),
+      storeName:   profile.store_name ?? '',
+      contactName: profile.contact_full_name ?? '',
+      phone:       profile.phone_primary ?? '',
+      address:     draft.addressText,
+      products:    productSummary,
+      total:       result.totalAmount,
+      status:      'Новый',
+    });
 
     const hasFav = new FavoritesRepository(db).count(user.id) > 0;
-    await ctx.reply(lines.join('\n\n'), {
-      parse_mode: 'HTML',
-      reply_markup: getShopMainKeyboard(hasFav),
-    });
+    await ctx.reply(
+      `✅ <b>Заказ оформлен!</b>\n\n` +
+      `📋 <b>${result.orderNumber}</b>\n` +
+      `💰 ${result.totalAmount.toFixed(2)} сом\n\n` +
+      `Мы уведомим вас об изменении статуса.`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: getShopMainKeyboard(hasFav),
+      },
+    );
     await ctx.reply('📋 Используйте кнопку «📋 Мои заказы» для просмотра истории заказов.');
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Неизвестная ошибка';
     log.error('processConfirm error:', err);
-    await ctx.reply(` Ошибка при оформлении заказа: ${msg}`);
+    await ctx.reply(`❌ Ошибка при оформлении заказа: ${msg}`);
   }
 }
