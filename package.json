@@ -17,13 +17,14 @@
   "dependencies": {
     "better-sqlite3": "^11.10.0",
     "dotenv": "^16.6.1",
+    "exceljs": "^4.4.0",
     "googleapis": "^171.4.0",
     "telegraf": "^4.16.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.13.11",
+    "@types/node": "^22.19.15",
     "@typescript-eslint/eslint-plugin": "^8.26.1",
     "@typescript-eslint/parser": "^8.26.1",
     "eslint": "^9.22.0",

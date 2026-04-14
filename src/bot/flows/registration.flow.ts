@@ -30,24 +30,6 @@ const storeTypeKeyboard = {
   ],
 };
 
-const paymentTypeKeyboard = {
-  inline_keyboard: [
-    [{ text: '💵 Наличные', callback_data: 'reg:payment_type:cash' }],
-    [{ text: '💳 Безналичный', callback_data: 'reg:payment_type:bank_transfer' }],
-    [{ text: '📲 Элсом / Мбанк', callback_data: 'reg:payment_type:elsom' }],
-    [{ text: '🔀 Любой', callback_data: 'reg:payment_type:any' }],
-  ],
-};
-
-const deliveryTimeKeyboard = {
-  inline_keyboard: [
-    [{ text: '🌅 Утро (8:00–12:00)', callback_data: 'reg:delivery_time:morning' }],
-    [{ text: '☀️ День (12:00–17:00)', callback_data: 'reg:delivery_time:afternoon' }],
-    [{ text: '🌇 Вечер (17:00–21:00)', callback_data: 'reg:delivery_time:evening' }],
-    [{ text: '🕐 Любое время', callback_data: 'reg:delivery_time:anytime' }],
-  ],
-};
-
 // ---------------------------------------------------------------------------
 // Step prompts
 // ---------------------------------------------------------------------------

@@ -63,4 +63,7 @@ async function bootstrap(): Promise<void> {
   process.once('SIGTERM', () => { void shutdown('SIGTERM')(); });
 }
 
-void bootstrap();
+bootstrap().catch((err) => {
+  console.error('[FATAL] Bot failed to start:', err);
+  process.exit(1);
+});

@@ -41,7 +41,7 @@ export async function handleFavoriteCallback(
     const prodId = parseInt(data.slice('fav:add:'.length), 10);
     if (!Number.isInteger(prodId)) return;
     favRepo.add(user.id, prodId);
-    await ctx.reply('⭐ Товар добавлен в избранное.');
+    await ctx.reply('⭐ Товар добавлен в избранное!\nОткройте «⭐ Избранное» из главного меню для быстрого доступа.');
     return;
   }
 
@@ -74,10 +74,17 @@ export async function handleFavorites(
   const favRepo = new FavoritesRepository(db);
   const items = favRepo.list(user.id);
 
+  const HEADER = '⭐ <b>Избранное</b>\n\nЗдесь хранятся товары, которые вы добавили в избранное — для быстрого\nповторного заказа без поиска по каталогу.';
+
   if (items.length === 0) {
-    await ctx.reply('⭐ Ваш список избранного пуст.\n\nДобавляйте товары через каталог.');
+    await ctx.reply(
+      `${HEADER}\n\nУ вас пока нет избранных товаров.\nНажмите ⭐ В избранное на карточке товара, чтобы добавить.`,
+      { parse_mode: 'HTML' },
+    );
     return;
   }
+
+  await ctx.reply(HEADER, { parse_mode: 'HTML' });
 
   const catalog = new CatalogService(db);
 

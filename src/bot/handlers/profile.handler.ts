@@ -25,6 +25,10 @@ export function isAddAddrActive(tgId: number): boolean {
   return addAddrDrafts.has(tgId);
 }
 
+export function cancelAddAddrFsm(tgId: number): void {
+  addAddrDrafts.delete(tgId);
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -44,13 +48,6 @@ const STORE_TYPE_LABELS: Record<string, string> = {
   supermarket: 'Супермаркет',
   horeca: 'Общепит / HoReCa',
   other: 'Другое',
-};
-
-const PAYMENT_LABELS: Record<string, string> = {
-  cash: 'Наличные',
-  bank_transfer: 'Безналичный',
-  elsom: 'Элсом / Мбанк',
-  any: 'Любой',
 };
 
 const DELIVERY_TIME_LABELS: Record<string, string> = {

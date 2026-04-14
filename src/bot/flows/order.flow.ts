@@ -157,6 +157,7 @@ export async function handleFlowText(
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
+          [{ text: '\uD83D\uDED2 \u041A\u0443\u043F\u0438\u0442\u044C \u0441\u0440\u0430\u0437\u0443', callback_data: 'cart:checkout' }],
           [{ text: '\uD83D\uDECD \u041F\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c \u043f\u043e\u043a\u0443\u043f\u043a\u0438', callback_data: 'of:start' }],
           [{ text: '\uD83D\uDED2 \u041F\u0435\u0440\u0435\u0439\u0442\u0438 \u0432 \u043a\u043e\u0440\u0437\u0438\u043d\u0443', callback_data: 'cart:view' }],
           [{ text: '\u274C \u041E\u0442\u043c\u0435\u043d\u0430', callback_data: 'of:cancel' }],
