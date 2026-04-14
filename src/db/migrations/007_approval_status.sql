@@ -1,8 +1,5 @@
--- 007: Add approval_status to store_profiles; create distributor_applications table
-
-ALTER TABLE store_profiles
-  ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'
-    CHECK (approval_status IN ('pending', 'approved', 'rejected'));
+-- 007: approval_status already in store_profiles (added in 006).
+-- Create distributor_applications table for future use (IF NOT EXISTS is safe).
 
 CREATE TABLE IF NOT EXISTS distributor_applications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

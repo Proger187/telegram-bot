@@ -1,8 +1,6 @@
--- Clear all seeded data so the database starts empty
+-- 010: Clear seeded categories, subcategories, products so DB starts clean.
 DELETE FROM products;
 DELETE FROM subcategories;
 DELETE FROM categories;
-DELETE FROM distributor_managers;
-DELETE FROM distributors;
 -- Reset autoincrement counters
-DELETE FROM sqlite_sequence WHERE name IN ('products','subcategories','categories','distributor_managers','distributors');
+DELETE FROM sqlite_sequence WHERE name IN ('products','subcategories','categories');
